@@ -112,6 +112,40 @@
   .sec-head h2{font-size:13px;font-weight:800;letter-spacing:-.35px;color:#3B372F}
   .sec-head .aside{font-size:10.5px;font-weight:700;color:var(--sage-deep);letter-spacing:-.1px;font-variant-numeric:tabular-nums}
 
+  /* ── weight chip · kcal ──────────────── */
+  .wchip-wrap{display:inline-flex;align-items:center;height:28px;flex:0 0 auto}
+  .wchip{
+    display:inline-flex;align-items:center;gap:3px;height:28px;padding:0 8px 0 9px;
+    border-radius:9px;background:#FFFDF8;border:1px solid var(--line);
+    font-size:10.5px;font-weight:700;color:#7B7464;letter-spacing:-.2px;box-shadow:var(--shadow);
+  }
+  .wchip:active{background:#FBF7EC}
+  .wchip b{font-weight:800;color:#4A4438;font-variant-numeric:tabular-nums}
+  .wchip svg{color:#BFB49C;margin-left:1px}
+  .winput{
+    width:74px;height:28px;border-radius:9px;border:1px solid #CBD8BE;background:#fff;
+    padding:0 7px;font:inherit;font-size:11.5px;font-weight:800;color:#3A362E;text-align:right;
+    outline:none;box-shadow:0 0 0 3px rgba(126,154,110,.14);
+    font-variant-numeric:tabular-nums;-webkit-appearance:none;appearance:none;
+  }
+  .winput::-webkit-outer-spin-button,.winput::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+  .routine-sum{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 3px 10px;min-height:24px}
+  .routine-sum .stat{font-size:10.5px;font-weight:700;color:var(--sage-deep);letter-spacing:-.1px;font-variant-numeric:tabular-nums}
+  .kpill{
+    display:inline-flex;align-items:center;gap:2px;padding:3.5px 9px;border-radius:9px;
+    background:var(--amber-soft);color:#8A6A22;font-size:10.5px;font-weight:800;
+    letter-spacing:-.15px;font-variant-numeric:tabular-nums;white-space:nowrap;
+    transition:background .16s,color .16s;
+  }
+  .kpill.zero{background:#F3EFE3;color:#A39A87}
+  .ex-fr{display:flex;flex-direction:column;align-items:flex-end;gap:2px;min-width:0}
+  .ex-kcal{
+    display:inline-flex;align-items:center;font-size:9.5px;font-weight:800;color:#8A6A22;
+    background:var(--amber-soft);border-radius:6px;padding:1px 6px;letter-spacing:-.15px;
+    font-variant-numeric:tabular-nums;white-space:nowrap;transition:background .16s,color .16s;
+  }
+  .ex-kcal.zero{background:#F3EFE3;color:#A79E8B}
+
   /* ── presets ─────────────────────────── */
   .presets{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:stretch;margin-bottom:12px}
   .preset{
@@ -312,6 +346,7 @@
   .dotsep{color:#CFC7B5}
   .dtl-meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:11px}
   .dtl-meta span{font-size:10px;font-weight:800;padding:3px 8px;border-radius:8px;background:#F6F2E7;color:#7E7767;font-variant-numeric:tabular-nums}
+  .dtl-meta span.k{background:var(--amber-soft);color:#8A6A22}
   .dtl-memo{margin-top:10px;padding:9px 11px;border-radius:11px;background:#FBF8EF;font-size:11.5px;color:#5C574D;letter-spacing:-.2px;line-height:1.6;word-break:break-word;white-space:pre-wrap}
   .dtl-diet{margin-top:10px;padding:9px 11px;border-radius:11px;background:#F5F9EF;font-size:11.5px;color:#4F5A43;letter-spacing:-.2px;line-height:1.6;word-break:break-word;white-space:pre-wrap}
   .dtl-diet b{display:block;font-size:10px;font-weight:800;color:#6E7F5B;margin-bottom:3px;letter-spacing:-.1px}
@@ -374,7 +409,18 @@
   <section id="panelToday" role="tabpanel" aria-labelledby="tabToday">
     <div class="sec-head">
       <h2>오늘 루틴</h2>
-      <span class="aside" id="todayStat"></span>
+      <span class="wchip-wrap">
+        <button type="button" class="wchip" id="wChip" aria-label="체중 설정">
+          <span>체중</span><b id="wVal">56</b><span>kg</span>
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.2 19.8h4.1L19.1 9a2.2 2.2 0 000-3.1l-.9-.9a2.2 2.2 0 00-3.1 0L4.2 15.7z"/><path d="M14.1 6.1l3.8 3.8"/></svg>
+        </button>
+        <input class="winput" id="wInput" type="number" inputmode="decimal" min="25" max="250" step="0.5" aria-label="체중(kg)" hidden>
+      </span>
+    </div>
+
+    <div class="routine-sum">
+      <span class="stat" id="todayStat"></span>
+      <span class="kpill zero" id="todayKcal">🔥 약 0 kcal</span>
     </div>
 
     <div class="presets">
@@ -483,7 +529,7 @@
     </div>
   </section>
 
-  <footer class="foot"><b>할라피뇨</b> 운동일지 · 기록은 이 기기에만 저장돼요</footer>
+  <footer class="foot"><b>할라피뇨</b> 운동일지 · 기록은 이 기기에만 저장돼요<br>칼로리는 MET 기준 추정치예요</footer>
 </main>
 
 <div id="toast" role="status" aria-live="polite"></div>
@@ -497,6 +543,7 @@
 
   var KEY = "halapeno.workout.v1";
   var KEY_REST = "halapeno.workout.rest.v1";
+  var KEY_BODY = "halapeno.workout.body.v1";
 
   function pad2(n) { return (n < 10 ? "0" : "") + n; }
   function dstr(d) { return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()); }
@@ -540,7 +587,70 @@
   var DB = readStore() || { app: "halapeno-workout", version: 1, records: {} };
   if (!DB.records) DB.records = {};
   function save() {
-    try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) {}
+    try {
+      if (REC && REC.date === TODAY) REC.totalKcal = calcTotalKcal();
+      localStorage.setItem(KEY, JSON.stringify(DB));
+    } catch (e) {}
+  }
+
+  /* ── 체중 · 예상 칼로리 ──────────────── */
+  var BODY_DEFAULT = 56;
+  var bodyKg = BODY_DEFAULT;
+  try {
+    var savedBody = parseFloat(localStorage.getItem(KEY_BODY));
+    if (isFinite(savedBody) && savedBody >= 25 && savedBody <= 250) bodyKg = Math.round(savedBody * 10) / 10;
+    if (localStorage.getItem(KEY_BODY) == null) localStorage.setItem(KEY_BODY, String(bodyKg));
+  } catch (e) {}
+
+  var SET_MIN = 1.75; /* 세트당 운동+휴식 평균(분) 추정 */
+  function normName(n) { return String(n == null ? "" : n).replace(/\s+/g, "").toLowerCase(); }
+  function exMet(name, part) {
+    var n = normName(name);
+    function has() { for (var i = 0; i < arguments.length; i++) { if (n.indexOf(arguments[i]) >= 0) return true; } return false; }
+    if (has("플랭크", "크런치", "코어", "레그레이즈", "싯업", "브릿지홀드")) return 3.8;
+    if (has("레그프레스", "힙스러스트", "데드리프트", "스쿼트", "런지", "굿모닝", "스텝업", "브릿지", "킥백", "파워클린")) return 6.0;
+    if (has("아웃타이", "이너타이", "어브덕션", "어덕션", "레그컬", "레그익스텐션", "카프")) return 4.5;
+    if (has("랫풀", "풀다운", "로우", "숄더프레스", "벤치", "딥스", "풀업", "친업", "프레스", "풀오버")) return 4.8;
+    if (has("레터럴", "푸쉬다운", "컬", "플라이", "페이스풀", "리버스")) return 4.0;
+    if (part === "lower") return 5.5;
+    if (part === "upper") return 4.2;
+    return 4.5;
+  }
+  function exKcal(ex, kg) {
+    if (!ex || !(kg > 0)) return 0;
+    var done = exStat(ex).done;
+    if (!done) return 0;
+    return done * exMet(ex.name, ex.part) * kg * 0.0175 * SET_MIN;
+  }
+  function cdMet(name) {
+    var n = normName(name);
+    if (n.indexOf("계단") >= 0 || n.indexOf("스텝") >= 0) return 8.8;
+    if (n.indexOf("러닝") >= 0 || n.indexOf("달리기") >= 0 || n.indexOf("트레드밀") >= 0) return 8.0;
+    if (n.indexOf("사이클") >= 0 || n.indexOf("바이크") >= 0) return 6.8;
+    return 6.0;
+  }
+  function cdKcal(c, kg) {
+    if (!c || !(kg > 0)) return 0;
+    var m = Number(c.min);
+    if (!isFinite(m) || m <= 0) return 0;
+    return cdMet(c.name) * m * kg * 0.0175;
+  }
+  function calcTotalKcal() {
+    var sum = 0;
+    if (REC) {
+      (REC.exercises || []).forEach(function (ex) { sum += exKcal(ex, bodyKg); });
+      (REC.cardios || []).forEach(function (c) { if (c.done) sum += cdKcal(c, bodyKg); });
+    }
+    return Math.round(sum);
+  }
+  /* 총합 칼로리 저장이 없는 예전 기록은 지금 체중 기준으로 다시 계산한다 */
+  function recKcal(rec, kg) {
+    if (!rec) return 0;
+    if (typeof rec.totalKcal === "number" && isFinite(rec.totalKcal)) return Math.round(rec.totalKcal);
+    var sum = 0;
+    (rec.exercises || []).forEach(function (ex) { sum += exKcal(ex, kg); });
+    (rec.cardios || []).forEach(function (c) { if (c.done) sum += cdKcal(c, kg); });
+    return Math.round(sum);
   }
 
   /* ── presets ─────────────────────────── */
@@ -681,6 +791,9 @@
     if (st.vol > 0) t += " · " + fmtNum(Math.round(st.vol)) + "kg";
     return t;
   }
+  function exKcalText(ex) {
+    return "🔥 약 " + fmtNum(Math.round(exKcal(ex, bodyKg))) + " kcal";
+  }
   function lastLog(name) {
     var best = null;
     Object.keys(DB.records).forEach(function (d) {
@@ -749,7 +862,10 @@
       '<div class="sets">' + setsHtml + '</div>' +
       '<div class="ex-foot">' +
         '<button type="button" class="add-set" data-act="addset">+ 세트 추가</button>' +
-        '<span class="ex-sum" data-e="' + ei + '">' + sumText(ex) + '</span>' +
+        '<div class="ex-fr">' +
+          '<span class="ex-sum" data-e="' + ei + '">' + sumText(ex) + '</span>' +
+          '<span class="ex-kcal' + (exKcal(ex, bodyKg) <= 0 ? " zero" : "") + '" data-e="' + ei + '">' + exKcalText(ex) + '</span>' +
+        '</div>' +
       '</div>' +
       prevHtml +
     '</article>';
@@ -758,9 +874,16 @@
   /* ── cardio cards ────────────────────── */
   var cdList = $("#cdList");
 
+  function cdKcalText(c) {
+    var raw = cdKcal(c, bodyKg);
+    if (raw <= 0) return "";
+    return (c.done ? "약 " : "예상 약 ") + fmtNum(Math.round(raw)) + " kcal";
+  }
   function cdSum(c) {
-    var t = (c.min != null && c.min !== "") ? Number(c.min) + "분" : "시간 미입력";
-    return (c.done ? "완료 · " : "") + t;
+    var has = (c.min != null && c.min !== "");
+    var t = has ? Number(c.min) + "분" : "시간 미입력";
+    var kt = cdKcalText(c);
+    return (c.done ? "완료 · " : "") + t + (kt ? " · " + kt : "");
   }
   function cdHtml(c, ci) {
     var done = !!c.done;
@@ -847,6 +970,7 @@
     var dt = $("#dietText");
     if (dt && document.activeElement !== dt) dt.value = (REC.diet || "");
 
+    renderWeight();
     refreshStat();
     $("#saveNote").textContent = REC.savedAt
       ? "마지막 저장 " + stamp(REC.savedAt)
@@ -855,8 +979,8 @@
 
   function refreshStat() {
     var st = { done: 0, total: 0 };
-    REC.exercises.forEach(function (ex) {
-      ex.sets.forEach(function (s) { st.total++; if (s.done) st.done++; });
+    (REC.exercises || []).forEach(function (ex) {
+      (ex.sets || []).forEach(function (s) { st.total++; if (s.done) st.done++; });
     });
     var cd = 0;
     (REC.cardios || []).forEach(function (c) { if (c.min != null && c.min !== "") cd += Number(c.min); });
@@ -864,6 +988,12 @@
     if (cd > 0) t += (t ? " · " : "") + "유산소 " + cd + "분";
     var el = $("#todayStat");
     if (el) el.textContent = t;
+    var kEl = $("#todayKcal");
+    if (kEl) {
+      var k = calcTotalKcal();
+      kEl.textContent = "🔥 약 " + fmtNum(k) + " kcal";
+      kEl.classList.toggle("zero", k === 0);
+    }
   }
 
   function stamp(iso) {
@@ -874,8 +1004,15 @@
 
   function refreshExSum(ei) {
     var ex = REC.exercises[ei];
+    if (!ex) return;
     var el = exList.querySelector('.ex-sum[data-e="' + ei + '"]');
-    if (ex && el) el.textContent = sumText(ex);
+    if (el) el.textContent = sumText(ex);
+    var kel = exList.querySelector('.ex-kcal[data-e="' + ei + '"]');
+    if (kel) {
+      var k = exKcal(ex, bodyKg);
+      kel.textContent = exKcalText(ex);
+      kel.classList.toggle("zero", k <= 0);
+    }
     refreshStat();
   }
 
@@ -1077,6 +1214,58 @@
     }
   });
 
+  /* ── 체중 설정 칩 ─────────────────────── */
+  var wChip = $("#wChip");
+  var wInput = $("#wInput");
+  var wEditing = false;
+  function renderWeight() {
+    var el = $("#wVal");
+    var v = Math.round(bodyKg * 10) / 10;
+    if (el) el.textContent = String(v);
+    if (wChip) wChip.setAttribute("aria-label", "체중 설정 — 지금 " + v + "kg");
+  }
+  function openWeight() {
+    if (wEditing) return;
+    wEditing = true;
+    wInput.value = String(Math.round(bodyKg * 10) / 10);
+    wChip.hidden = true;
+    wInput.hidden = false;
+    wInput.focus();
+    if (wInput.select) wInput.select();
+  }
+  function closeWeight(apply) {
+    if (!wEditing) return;
+    wEditing = false;
+    var v = num(wInput.value);
+    var changed = false;
+    if (apply && v != null) {
+      v = Math.min(250, Math.max(25, Math.round(v * 10) / 10));
+      if (v !== bodyKg) {
+        bodyKg = v;
+        try { localStorage.setItem(KEY_BODY, String(bodyKg)); } catch (e) {}
+        changed = true;
+      }
+    }
+    wInput.hidden = true;
+    wChip.hidden = false;
+    renderWeight();
+    if (changed) {
+      save();
+      renderToday();
+      toast("체중 " + (Math.round(bodyKg * 10) / 10) + "kg 기준으로 다시 계산했어요");
+    } else {
+      refreshStat();
+    }
+  }
+  if (wChip && wInput) {
+    wChip.addEventListener("click", openWeight);
+    wInput.addEventListener("blur", function () { closeWeight(true); });
+    wInput.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") { e.preventDefault(); closeWeight(true); }
+      else if (e.key === "Escape") { e.preventDefault(); closeWeight(false); }
+    });
+  }
+
   /* diet */
   $("#dietText").addEventListener("input", function () {
     REC.diet = this.value;
@@ -1102,7 +1291,8 @@
     REC.exercises.forEach(function (ex) { ex.sets.forEach(function (s) { st.total++; if (s.done) st.done++; }); });
     var cd = 0;
     (REC.cardios || []).forEach(function (c) { if (c.min != null) cd += Number(c.min); });
-    toast("오늘 운동 저장했어요 · " + partTxt + " " + st.done + "세트" + (cd > 0 ? " · 유산소 " + cd + "분" : ""));
+    var kk = calcTotalKcal();
+    toast("오늘 운동 저장했어요 · " + partTxt + " " + st.done + "세트" + (cd > 0 ? " · 유산소 " + cd + "분" : "") + (kk > 0 ? " · 약 " + fmtNum(kk) + " kcal" : ""));
   });
 
   /* ── tabs ────────────────────────────── */
@@ -1200,6 +1390,8 @@
     (rec.cardios || []).forEach(function (c) { if (c.min != null && c.min !== "") cdMin += Number(c.min); });
     if (rec.cardio != null && rec.cardio !== "") cdMin += Number(rec.cardio);
     if (cdMin > 0) meta += '<span>유산소 ' + cdMin + '분</span>';
+    var kcal = (selDate === TODAY) ? calcTotalKcal() : recKcal(rec, bodyKg);
+    if (kcal > 0) meta += '<span class="k">🔥 약 ' + fmtNum(kcal) + ' kcal</span>';
     if (rec.savedAt) meta += '<span>저장 ' + stamp(rec.savedAt) + '</span>';
 
     box.innerHTML = head + body +
