@@ -427,7 +427,7 @@
 
     <div class="card cardio" id="dietCard">
       <div class="cardio-head">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20.4c4.4 0 7.4-3 7.4-7.2 0-4.8-4.6-7.6-7.4-9.6-2.8 2-7.4 4.8-7.4 9.6 0 4.2 3 7.2 7.4 7.2z"/><path d="M12 20.4V9.6"/></svg>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.4 11.6h17.2c0 4.7-3.9 8.4-8.6 8.4s-8.6-3.7-8.6-8.4z"/><path d="M8.2 7.6c.5-1.3 1.9-2.2 3.8-2.2s3.3.9 3.8 2.2"/></svg>
         오늘 식단
       </div>
       <label class="sr" for="dietText">오늘 식단</label>
@@ -1138,14 +1138,14 @@
       var mk = "", mkTxt = "";
       if (rec && hasContent(rec)) {
         var p = partsOf(rec);
-        if (p.l && p.u) { mk = '<i class="mk both">하·상</i>'; mkTxt = " 하체·상체 기록"; }
-        else if (p.l) { mk = '<i class="mk lower">하</i>'; mkTxt = " 하체 기록"; }
-        else if (p.u) { mk = '<i class="mk upper">상</i>'; mkTxt = " 상체 기록"; }
-        else {
-          var hasCd = (rec.cardios && rec.cardios.length) || (rec.cardio != null && rec.cardio !== "");
-          if (hasCd) { mk = '<i class="mk cardioMark">유</i>'; mkTxt = " 유산소 기록"; }
-          else { mk = '<i class="mk both">기록</i>'; mkTxt = " 기록"; }
-        }
+        var hasCd = (rec.cardios && rec.cardios.length) || (rec.cardio != null && rec.cardio !== "");
+        var pTxt = p.l && p.u ? "하·상" : p.l ? "하" : p.u ? "상" : "";
+        var pCls = p.l || p.u ? (p.l && p.u ? "both" : p.l ? "lower" : "upper") : "both";
+        var pLbl = p.l && p.u ? "하체·상체" : p.l ? "하체" : p.u ? "상체" : "";
+        if (pTxt && hasCd) { mk = '<i class="mk ' + pCls + '">' + pTxt + '·유</i>'; mkTxt = " " + pLbl + "·유산소 기록"; }
+        else if (pTxt) { mk = '<i class="mk ' + pCls + '">' + pTxt + '</i>'; mkTxt = " " + pLbl + " 기록"; }
+        else if (hasCd) { mk = '<i class="mk cardioMark">유</i>'; mkTxt = " 유산소 기록"; }
+        else { mk = '<i class="mk both">기록</i>'; mkTxt = " 기록"; }
       }
       html += '<button type="button" class="cell' + (key === TODAY ? " today" : "") + (key === selDate ? " sel" : "") +
         '" data-date="' + key + '" aria-label="' + (view.m + 1) + '월 ' + d + '일' + mkTxt + '"><span>' + d + '</span>' + mk + '</button>';
