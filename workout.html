@@ -122,7 +122,8 @@
   .preset:active{transform:scale(.98)}
   .preset.lower{background:var(--peach-soft);border:1px solid #F0D7C6;color:#8E4F2C}
   .preset.upper{background:var(--blue-soft);border:1px solid #D6E7F3;color:#3F6E8C}
-  .preset.add{grid-column:1 / -1;height:44px;background:#fff;border:1px dashed #DCD3C0;color:#7B7464;font-weight:700}
+  .preset.add{height:44px;background:#fff;border:1px dashed #DCD3C0;color:#7B7464;font-weight:700;font-size:12px}
+  .preset.add.cardio{background:#FFFCF3;border-color:#E7D8B6;color:#8A6A22}
 
   .add-ex{
     background:var(--card);border:1px solid var(--line);border-radius:18px;
@@ -147,6 +148,27 @@
   .btn.ghost{background:#fff;border:1px solid var(--line);color:#7C7565}
   .btn.sage{background:linear-gradient(180deg,#8FAB7C,#7E9A6E);color:#fff;box-shadow:0 4px 12px rgba(126,154,110,.24)}
 
+  .cd-chips{display:flex;flex-wrap:wrap;gap:6px}
+  .cd-chips .pchip{flex:1 1 calc(50% - 6px);height:38px}
+  .cd-name-row{display:flex;gap:8px;margin-top:9px}
+  .cd-name-row > input{
+    flex:1;min-width:0;height:44px;border-radius:12px;border:1px solid var(--line);background:#fff;
+    padding:0 12px;font:inherit;font-size:13px;font-weight:700;color:var(--ink);outline:none;letter-spacing:-.2px;
+  }
+  .cd-name-row > input::placeholder{color:#A79E8B;font-weight:600}
+  .cd-name-row > input:focus{border-color:#CBD8BE;box-shadow:0 0 0 3px rgba(126,154,110,.12)}
+  .cd-min-box{
+    flex:0 0 88px;display:flex;align-items:center;height:44px;padding:0 9px;
+    border-radius:12px;border:1px solid var(--line);background:#fff;
+  }
+  .cd-min-box input{
+    width:100%;min-width:0;border:0;outline:0;background:none;padding:0;text-align:right;
+    font:inherit;font-size:14px;font-weight:800;color:#3A362E;font-variant-numeric:tabular-nums;
+    -webkit-appearance:none;appearance:none;
+  }
+  .cd-min-box input::-webkit-outer-spin-button,.cd-min-box input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+  .cd-min-box span{font-size:9.5px;font-weight:700;color:#A79E8B;margin-left:3px;flex:0 0 auto}
+
   /* ── exercise cards ──────────────────── */
   .stack{display:flex;flex-direction:column;gap:10px}
   .ex{background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);padding:12px 12px 11px}
@@ -156,8 +178,17 @@
   .badge.lower{background:var(--peach-soft);color:#9A5731}
   .badge.upper{background:var(--blue-soft);color:#3F6E8C}
   .badge.free{background:#F3EFE3;color:#7E7767}
+  .badge.cardio{background:var(--amber-soft);color:#8A6A22}
   .ex-del{flex:0 0 30px;width:30px;height:30px;border-radius:9px;display:grid;place-items:center;color:#C4BCAA}
   .ex-del:active{background:#FAEFE9;color:var(--peach)}
+  .ex-edit{flex:0 0 30px;width:30px;height:30px;border-radius:9px;display:grid;place-items:center;color:#B4A98F}
+  .ex-edit:active{background:#F2F7EC;color:var(--sage-deep)}
+  .ex-head .ex-name{text-align:left;padding:0;background:none;border:0;cursor:pointer}
+  .ex-name-input{
+    flex:1;min-width:0;height:32px;border-radius:9px;border:1px solid #CBD8BE;background:#fff;
+    padding:0 8px;font:inherit;font-size:13px;font-weight:800;letter-spacing:-.3px;color:#37332C;
+    outline:none;box-shadow:0 0 0 3px rgba(126,154,110,.14);
+  }
 
   .sets{margin-top:9px;display:flex;flex-direction:column;gap:6px}
   .set{display:grid;grid-template-columns:18px 1fr 1fr 42px 26px;gap:6px;align-items:center}
@@ -189,6 +220,21 @@
   .ex-prev{margin-top:6px;font-size:9.5px;color:#A39A87;letter-spacing:-.1px;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .ex-prev b{color:#8B8371;font-weight:800}
 
+  /* ── cardio card ─────────────────────── */
+  .ex.cd.done{background:#FCFDF8;border-color:#DAE5CE}
+  .cd-body{display:grid;grid-template-columns:88px 1fr;gap:7px;margin-top:9px}
+  .cd-body .field{padding:0 9px}
+  .cd-note input{text-align:left !important;font-size:12.5px !important;font-weight:700 !important;color:#4A4438 !important}
+  .cd-note input::placeholder{color:#B3AA96;font-weight:600}
+  .cd-tick{
+    display:inline-flex;align-items:center;gap:5px;height:34px;padding:0 12px;border-radius:10px;
+    border:1.5px solid #DED5C2;background:#fff;font-size:11.5px;font-weight:800;color:#9A917E;
+    letter-spacing:-.2px;transition:background .16s,border-color .16s,color .16s,transform .12s;
+  }
+  .cd-tick:active{transform:scale(.96)}
+  .cd-tick.on{background:var(--amber);border-color:var(--amber);color:#fff}
+  .ex.cd.done .ex-sum{color:var(--amber)}
+
   .empty{
     background:var(--card);border:1px dashed #E0D7C5;border-radius:18px;
     padding:22px 16px;text-align:center;font-size:12px;color:#8B8371;line-height:1.7;letter-spacing:-.2px;
@@ -216,6 +262,9 @@
   }
   .cardio textarea::placeholder{color:#A79E8B}
   .cardio textarea:focus{border-color:#CBD8BE;box-shadow:0 0 0 3px rgba(126,154,110,.12)}
+  #dietCard{margin-top:14px;background:#FBFDF7;border-color:#E4EBD9}
+  #dietCard .cardio-head{color:#4F5A43}
+  #dietCard textarea{min-height:84px;background:#fff}
 
   .save-wrap{margin-top:14px}
   .btn.save{width:100%;height:52px;font-size:14px;background:linear-gradient(180deg,#8FAB7C,#7C986C);color:#fff;border-radius:16px;box-shadow:0 8px 20px rgba(126,154,110,.26),inset 0 1px 0 rgba(255,255,255,.22)}
@@ -244,10 +293,12 @@
   .mk.lower{background:#F4DAC8;color:#8E4F2C}
   .mk.upper{background:#D8E9F4;color:#3F6E8C}
   .mk.both{background:#EBDFC9;color:#7A5A2C}
+  .mk.cardio{background:#FBF0D6;color:#8A6A22}
   .legend{display:flex;align-items:center;justify-content:center;gap:11px;margin-top:9px;font-size:9.5px;color:#8B8371;letter-spacing:-.1px}
   .legend i{display:inline-block;width:7px;height:7px;border-radius:2px;margin-right:4px;vertical-align:middle}
   .legend i.l{background:#F4DAC8}
   .legend i.u{background:#D8E9F4}
+  .legend i.c{background:#FBF0D6}
 
   .dtl{padding:13px 14px 14px;margin-top:12px}
   .dtl-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
@@ -262,6 +313,9 @@
   .dtl-meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:11px}
   .dtl-meta span{font-size:10px;font-weight:800;padding:3px 8px;border-radius:8px;background:#F6F2E7;color:#7E7767;font-variant-numeric:tabular-nums}
   .dtl-memo{margin-top:10px;padding:9px 11px;border-radius:11px;background:#FBF8EF;font-size:11.5px;color:#5C574D;letter-spacing:-.2px;line-height:1.6;word-break:break-word;white-space:pre-wrap}
+  .dtl-diet{margin-top:10px;padding:9px 11px;border-radius:11px;background:#F5F9EF;font-size:11.5px;color:#4F5A43;letter-spacing:-.2px;line-height:1.6;word-break:break-word;white-space:pre-wrap}
+  .dtl-diet b{display:block;font-size:10px;font-weight:800;color:#6E7F5B;margin-bottom:3px;letter-spacing:-.1px}
+  .dtl-name .badge{margin-left:5px;vertical-align:middle}
 
   .backup{display:flex;gap:8px;justify-content:center;margin-top:14px}
   .mini-btn{height:36px;padding:0 13px;border-radius:11px;border:1px solid var(--line);background:#FFFDF8;font-size:11px;font-weight:700;color:#7B7464;display:inline-flex;align-items:center;gap:5px;box-shadow:var(--shadow)}
@@ -326,7 +380,8 @@
     <div class="presets">
       <button type="button" class="preset lower" data-preset="lower">🍑 하체 Day</button>
       <button type="button" class="preset upper" data-preset="upper">🦢 상체 Day</button>
-      <button type="button" class="preset add" id="addExBtn">+ 자유 종목 추가</button>
+      <button type="button" class="preset add" id="addExBtn">+ 종목 추가</button>
+      <button type="button" class="preset add cardio" id="addCdBtn">+ 유산소 추가</button>
     </div>
 
     <form class="add-ex" id="addExForm" hidden>
@@ -343,18 +398,46 @@
       </div>
     </form>
 
+    <form class="add-ex" id="addCdForm" hidden>
+      <div class="cd-chips" role="group" aria-label="유산소 빠른 선택">
+        <button type="button" class="pchip" data-cardio="인클라인 걷기">인클라인 걷기</button>
+        <button type="button" class="pchip" data-cardio="천국의 계단">천국의 계단</button>
+        <button type="button" class="pchip" data-cardio="러닝머신">러닝머신</button>
+        <button type="button" class="pchip" data-cardio="실내 사이클">실내 사이클</button>
+        <button type="button" class="pchip" data-cardio="">자유 입력</button>
+      </div>
+      <div class="cd-name-row">
+        <label class="sr" for="addCdName">유산소 이름</label>
+        <input id="addCdName" type="text" maxlength="24" placeholder="유산소 이름" autocomplete="off" enterkeyhint="done">
+        <label class="cd-min-box">
+          <span class="sr">시간(분)</span>
+          <input id="addCdMin" type="number" inputmode="numeric" min="0" max="300" step="1" placeholder="20">
+          <span>분</span>
+        </label>
+      </div>
+      <div class="add-row">
+        <button type="button" class="btn ghost" id="addCdCancel">취소</button>
+        <button type="submit" class="btn sage">추가</button>
+      </div>
+    </form>
+
     <div class="stack" id="exList"></div>
+
+    <div class="stack cd-stack" id="cdList" hidden></div>
+
+    <div class="card cardio" id="dietCard">
+      <div class="cardio-head">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20.4c4.4 0 7.4-3 7.4-7.2 0-4.8-4.6-7.6-7.4-9.6-2.8 2-7.4 4.8-7.4 9.6 0 4.2 3 7.2 7.4 7.2z"/><path d="M12 20.4V9.6"/></svg>
+        오늘 식단
+      </div>
+      <label class="sr" for="dietText">오늘 식단</label>
+      <textarea id="dietText" maxlength="400" placeholder="아침 그릭요거트 / 점심 샐러드 / 저녁 닭가슴살..."></textarea>
+    </div>
 
     <div class="card cardio">
       <div class="cardio-head">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.6 3.4L6.2 13.2h4.6l-.8 7.4 8-10.2h-4.8z"/></svg>
-        유산소 &amp; 메모
-      </div>
-      <div class="cardio-row">
-        <b>인클라인 걷기 등</b> 유산소
-        <label class="sr" for="cardioMin">유산소 시간(분)</label>
-        <input id="cardioMin" type="number" inputmode="numeric" min="0" max="300" step="1" placeholder="0">
-        <span>분</span>
+        오늘 메모
       </div>
       <label class="sr" for="sessionMemo">오늘 운동 메모</label>
       <textarea id="sessionMemo" maxlength="300" placeholder="오늘 컨디션, 무게 조절, 다음에 바꿀 점을 적어두세요"></textarea>
@@ -382,7 +465,7 @@
         <span>일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span>토</span>
       </div>
       <div class="cal-grid" id="calGrid" role="grid" aria-label="운동 기록 달력"></div>
-      <div class="legend"><span><i class="l"></i>하체</span><span><i class="u"></i>상체</span></div>
+      <div class="legend"><span><i class="l"></i>하체</span><span><i class="u"></i>상체</span><span><i class="c"></i>유산소</span></div>
     </div>
 
     <div class="card dtl" id="dayDetail"></div>
@@ -502,12 +585,14 @@
 
   /* ── today record ────────────────────── */
   function blankRecord(date) {
-    return { date: date, exercises: [], cardio: null, memo: "", savedAt: null };
+    return { date: date, exercises: [], cardios: [], cardio: null, diet: "", memo: "", savedAt: null };
   }
   var isNewToday = !DB.records[TODAY];
   if (!DB.records[TODAY]) DB.records[TODAY] = blankRecord(TODAY);
   var REC = DB.records[TODAY];
   if (!REC.exercises) REC.exercises = [];
+  if (!REC.cardios) REC.cardios = [];
+  if (typeof REC.diet !== "string") REC.diet = "";
   if (isNewToday) {
     var seedKey = DB.lastRoutine || "lower";
     REC.exercises = buildPreset(seedKey);
@@ -552,11 +637,20 @@
     save();
   }
 
+  /* 이전 버전의 하단 유산소 시간(숫자) → 유산소 카드로 옮긴다 */
+  if (REC.cardio != null && REC.cardio !== "") {
+    REC.cardios.push({ id: uid(), name: "유산소", min: Number(REC.cardio), note: "", done: false });
+    REC.cardio = null;
+    save();
+  }
+
   /* ── helpers on records ──────────────── */
   function hasContent(rec) {
     if (!rec) return false;
     if (rec.exercises && rec.exercises.length) return true;
+    if (rec.cardios && rec.cardios.length) return true;
     if (rec.cardio != null && rec.cardio !== "") return true;
+    if (rec.diet && String(rec.diet).trim()) return true;
     if (rec.memo && String(rec.memo).trim()) return true;
     return false;
   }
@@ -643,8 +737,11 @@
 
     return '<article class="ex" data-e="' + ei + '">' +
       '<div class="ex-head">' +
-        '<span class="ex-name">' + esc(ex.name) + '</span>' +
+        '<button type="button" class="ex-name" data-act="rename" aria-label="' + esc(ex.name) + ' 이름 수정">' + esc(ex.name) + '</button>' +
         '<span class="badge ' + part + '">' + (PART_LABEL[part] || "기타") + '</span>' +
+        '<button type="button" class="ex-edit" aria-label="' + esc(ex.name) + ' 이름 수정" data-act="rename">' +
+          '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.2 19.8h4.1L19.1 9a2.2 2.2 0 000-3.1l-.9-.9a2.2 2.2 0 00-3.1 0L4.2 15.7z"/><path d="M14.1 6.1l3.8 3.8"/></svg>' +
+        '</button>' +
         '<button type="button" class="ex-del" aria-label="' + esc(ex.name) + ' 종목 삭제" data-act="delex">' +
           '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.6 6.8h14.8M9.4 6.8V4.6h5.2v2.2M6.8 6.8l.9 13.2a1.6 1.6 0 001.6 1.5h5.4a1.6 1.6 0 001.6-1.5l.9-13.2"/></svg>' +
         '</button>' +
@@ -658,28 +755,115 @@
     '</article>';
   }
 
+  /* ── cardio cards ────────────────────── */
+  var cdList = $("#cdList");
+
+  function cdSum(c) {
+    var t = (c.min != null && c.min !== "") ? Number(c.min) + "분" : "시간 미입력";
+    return (c.done ? "완료 · " : "") + t;
+  }
+  function cdHtml(c, ci) {
+    var done = !!c.done;
+    return '<article class="ex cd' + (done ? " done" : "") + '" data-c="' + ci + '">' +
+      '<div class="ex-head">' +
+        '<button type="button" class="ex-name" data-act="rename" aria-label="' + esc(c.name) + ' 이름 수정">' + esc(c.name) + '</button>' +
+        '<span class="badge cardio">유산소</span>' +
+        '<button type="button" class="ex-edit" aria-label="' + esc(c.name) + ' 이름 수정" data-act="rename">' +
+          '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.2 19.8h4.1L19.1 9a2.2 2.2 0 000-3.1l-.9-.9a2.2 2.2 0 00-3.1 0L4.2 15.7z"/><path d="M14.1 6.1l3.8 3.8"/></svg>' +
+        '</button>' +
+        '<button type="button" class="ex-del" aria-label="' + esc(c.name) + ' 유산소 삭제" data-act="delcd">' +
+          '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.6 6.8h14.8M9.4 6.8V4.6h5.2v2.2M6.8 6.8l.9 13.2a1.6 1.6 0 001.6 1.5h5.4a1.6 1.6 0 001.6-1.5l.9-13.2"/></svg>' +
+        '</button>' +
+      '</div>' +
+      '<div class="cd-body">' +
+        '<label class="field"><input type="number" inputmode="numeric" step="1" min="0" max="300" value="' + (c.min == null ? "" : c.min) + '" data-c="' + ci + '" data-k="min" aria-label="' + esc(c.name) + ' 시간(분)"><span>분</span></label>' +
+        '<label class="field cd-note"><input type="text" maxlength="40" value="' + esc(c.note || "") + '" placeholder="경사 8 · 속도 5" data-c="' + ci + '" data-k="note" aria-label="' + esc(c.name) + ' 강도·메모"></label>' +
+      '</div>' +
+      '<div class="ex-foot">' +
+        '<button type="button" class="cd-tick' + (done ? " on" : "") + '" role="checkbox" aria-checked="' + (done ? "true" : "false") + '" data-act="cdtick">' +
+          '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.8l4.4 4.4L19 6.8"/></svg>완료' +
+        '</button>' +
+        '<span class="ex-sum" data-c="' + ci + '">' + cdSum(c) + '</span>' +
+      '</div>' +
+    '</article>';
+  }
+  function renderCardio() {
+    var list = REC.cardios || [];
+    cdList.hidden = !list.length;
+    cdList.innerHTML = list.map(cdHtml).join("");
+    refreshStat();
+  }
+
+  /* ── 이름 인라인 수정 ────────────────── */
+  function startRename(card, item) {
+    if (!card || !item) return;
+    if (card.querySelector(".ex-name-input")) return;
+    var nameEl = card.querySelector(".ex-name");
+    if (!nameEl) return;
+    var input = document.createElement("input");
+    input.type = "text";
+    input.maxLength = 24;
+    input.className = "ex-name-input";
+    input.value = item.name;
+    input.setAttribute("aria-label", "종목 이름");
+    nameEl.replaceWith(input);
+    input.focus();
+    input.select();
+    var closed = false;
+    function finish(apply) {
+      if (closed) return;
+      closed = true;
+      var v = (input.value || "").replace(/\s+/g, " ").trim().slice(0, 24);
+      if (apply) {
+        if (!v) {
+          toast("이름을 비울 수 없어요");
+        } else if (v !== item.name) {
+          item.name = v;
+          save();
+          toast("이름을 바꿨어요 · " + v);
+        }
+      }
+      renderToday();
+    }
+    input.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") { e.preventDefault(); finish(true); }
+      else if (e.key === "Escape") { e.preventDefault(); finish(false); }
+    });
+    input.addEventListener("blur", function () { finish(true); });
+  }
+
   function renderToday() {
     var html = "";
     if (!REC.exercises.length) {
-      html = '<p class="empty">오늘 기록이 비어 있어요.<br>위에서 <b>하체 Day</b>·<b>상체 Day</b> 루틴을 고르거나<br>자유 종목을 추가해 보세요.</p>';
+      html = (REC.cardios && REC.cardios.length) ? "" : '<p class="empty">오늘 기록이 비어 있어요.<br>위에서 <b>하체 Day</b>·<b>상체 Day</b> 루틴을 고르거나<br>종목·유산소를 추가해 보세요.</p>';
     } else {
       REC.exercises.forEach(function (ex, i) { html += exHtml(ex, i); });
     }
     exList.innerHTML = html;
+    renderCardio();
 
-    var cm = $("#cardioMin");
-    if (cm && document.activeElement !== cm) cm.value = (REC.cardio == null ? "" : String(REC.cardio));
     var mm = $("#sessionMemo");
     if (mm && document.activeElement !== mm) mm.value = (REC.memo || "");
+    var dt = $("#dietText");
+    if (dt && document.activeElement !== dt) dt.value = (REC.diet || "");
 
+    refreshStat();
+    $("#saveNote").textContent = REC.savedAt
+      ? "마지막 저장 " + stamp(REC.savedAt)
+      : "임시 저장돼 있어요. 저장하면 오늘 기록으로 남아요.";
+  }
+
+  function refreshStat() {
     var st = { done: 0, total: 0 };
     REC.exercises.forEach(function (ex) {
       ex.sets.forEach(function (s) { st.total++; if (s.done) st.done++; });
     });
-    $("#todayStat").textContent = st.total ? st.done + " / " + st.total + "세트" : "";
-    $("#saveNote").textContent = REC.savedAt
-      ? "마지막 저장 " + stamp(REC.savedAt)
-      : "임시 저장돼 있어요. 저장하면 오늘 기록으로 남아요.";
+    var cd = 0;
+    (REC.cardios || []).forEach(function (c) { if (c.min != null && c.min !== "") cd += Number(c.min); });
+    var t = st.total ? st.done + " / " + st.total + "세트" : "";
+    if (cd > 0) t += (t ? " · " : "") + "유산소 " + cd + "분";
+    var el = $("#todayStat");
+    if (el) el.textContent = t;
   }
 
   function stamp(iso) {
@@ -692,11 +876,7 @@
     var ex = REC.exercises[ei];
     var el = exList.querySelector('.ex-sum[data-e="' + ei + '"]');
     if (ex && el) el.textContent = sumText(ex);
-    var st = { done: 0, total: 0 };
-    REC.exercises.forEach(function (x) {
-      x.sets.forEach(function (s) { st.total++; if (s.done) st.done++; });
-    });
-    $("#todayStat").textContent = st.total ? st.done + " / " + st.total + "세트" : "";
+    refreshStat();
   }
 
   /* today list events */
@@ -708,6 +888,11 @@
     var ei = card ? Number(card.getAttribute("data-e")) : -1;
     if (ei < 0 || !REC.exercises[ei]) return;
     var ex = REC.exercises[ei];
+
+    if (act === "rename") {
+      startRename(card, ex);
+      return;
+    }
 
     if (act === "tick" || act === "delset") {
       var row = btn.closest(".set");
@@ -783,7 +968,7 @@
 
   $("#addExBtn").addEventListener("click", function () {
     addForm.hidden = !addForm.hidden;
-    if (!addForm.hidden) { addName.value = ""; addName.focus(); }
+    if (!addForm.hidden) { cdForm.hidden = true; addName.value = ""; addName.focus(); }
   });
   $("#addExCancel").addEventListener("click", function () { addForm.hidden = true; });
   $$(".pchip").forEach(function (chip) {
@@ -803,12 +988,102 @@
     toast("'" + name + "' 종목을 추가했어요");
   });
 
-  /* cardio & memo */
-  $("#cardioMin").addEventListener("input", function () {
-    var v = num(this.value);
-    REC.cardio = (this.value.trim() === "" ? null : v);
+  /* cardio cards */
+  var addCdForm = $("#addCdForm");
+  var addCdName = $("#addCdName");
+  var addCdMin = $("#addCdMin");
+
+  $("#addCdBtn").addEventListener("click", function () {
+    addCdForm.hidden = !addCdForm.hidden;
+    if (!addCdForm.hidden) {
+      addForm.hidden = true;
+      addCdName.value = "";
+      addCdMin.value = "";
+      $$(".cd-chips .pchip").forEach(function (ch) { ch.classList.remove("active"); });
+      addCdName.focus();
+    }
+  });
+  $("#addCdCancel").addEventListener("click", function () { addCdForm.hidden = true; });
+  $$(".cd-chips .pchip").forEach(function (chip) {
+    chip.addEventListener("click", function () {
+      var v = chip.getAttribute("data-cardio") || "";
+      $$(".cd-chips .pchip").forEach(function (ch) { ch.classList.toggle("active", ch === chip); });
+      addCdName.value = v;
+      if (v && !addCdMin.value) addCdMin.value = "20";
+      if (!v) addCdName.focus();
+    });
+  });
+  addCdForm.addEventListener("submit", function (e) {
+    e.preventDefault();
+    var name = (addCdName.value || "").replace(/\s+/g, " ").trim().slice(0, 24);
+    if (!name) { toast("유산소 이름을 적어주세요"); addCdName.focus(); return; }
+    if (!REC.cardios) REC.cardios = [];
+    REC.cardios.push({
+      id: uid(), name: name,
+      min: (addCdMin.value.trim() === "" ? null : num(addCdMin.value)),
+      note: "", done: false
+    });
+    save();
+    renderCardio();
+    addCdForm.hidden = true;
+    toast("'" + name + "' 유산소를 추가했어요");
+  });
+
+  cdList.addEventListener("click", function (event) {
+    var btn = event.target.closest("button[data-act]");
+    if (!btn) return;
+    var act = btn.getAttribute("data-act");
+    var card = btn.closest(".cd");
+    var ci = card ? Number(card.getAttribute("data-c")) : -1;
+    var c = (REC.cardios || [])[ci];
+    if (!c) return;
+
+    if (act === "rename") { startRename(card, c); return; }
+
+    if (act === "cdtick") {
+      c.done = !c.done;
+      save();
+      renderCardio();
+      toast(c.done ? c.name + " 완료! 유산소까지 챙겼어요 🔥" : c.name + " 완료를 풀었어요");
+      return;
+    }
+
+    if (act === "delcd") {
+      if (!confirm("'" + c.name + "' 유산소를 오늘 목록에서 뺄까요?")) return;
+      REC.cardios.splice(ci, 1);
+      save();
+      renderCardio();
+    }
+  });
+
+  cdList.addEventListener("input", function (event) {
+    var inp = event.target;
+    if (!inp || inp.tagName !== "INPUT") return;
+    var ci = Number(inp.getAttribute("data-c"));
+    var k = inp.getAttribute("data-k");
+    var c = (REC.cardios || [])[ci];
+    if (!c) return;
+    if (k === "min") {
+      var v = num(inp.value);
+      if (v != null && v < 0) { v = 0; inp.value = "0"; }
+      c.min = (inp.value.trim() === "" ? null : v);
+      save();
+      var el = cdList.querySelector('.ex-sum[data-c="' + ci + '"]');
+      if (el) el.textContent = cdSum(c);
+      refreshStat();
+    } else if (k === "note") {
+      c.note = inp.value.slice(0, 40);
+      save();
+    }
+  });
+
+  /* diet */
+  $("#dietText").addEventListener("input", function () {
+    REC.diet = this.value;
     save();
   });
+
+  /* memo */
   $("#sessionMemo").addEventListener("input", function () {
     REC.memo = this.value;
     save();
@@ -816,7 +1091,7 @@
 
   /* save */
   $("#saveBtn").addEventListener("click", function () {
-    var empty = !REC.exercises.length && REC.cardio == null && !(REC.memo || "").trim();
+    var empty = !REC.exercises.length && !(REC.cardios || []).length && REC.cardio == null && !(REC.diet || "").trim() && !(REC.memo || "").trim();
     if (empty) { toast("오늘 기록이 아직 비어 있어요"); return; }
     REC.savedAt = new Date().toISOString();
     save();
@@ -825,7 +1100,9 @@
     var partTxt = p.l && p.u ? "하체+상체" : p.l ? "하체" : p.u ? "상체" : "자유";
     var st = { done: 0, total: 0 };
     REC.exercises.forEach(function (ex) { ex.sets.forEach(function (s) { st.total++; if (s.done) st.done++; }); });
-    toast("오늘 운동 저장했어요 · " + partTxt + " " + st.done + "세트");
+    var cd = 0;
+    (REC.cardios || []).forEach(function (c) { if (c.min != null) cd += Number(c.min); });
+    toast("오늘 운동 저장했어요 · " + partTxt + " " + st.done + "세트" + (cd > 0 ? " · 유산소 " + cd + "분" : ""));
   });
 
   /* ── tabs ────────────────────────────── */
@@ -864,7 +1141,11 @@
         if (p.l && p.u) { mk = '<i class="mk both">하·상</i>'; mkTxt = " 하체·상체 기록"; }
         else if (p.l) { mk = '<i class="mk lower">하</i>'; mkTxt = " 하체 기록"; }
         else if (p.u) { mk = '<i class="mk upper">상</i>'; mkTxt = " 상체 기록"; }
-        else { mk = '<i class="mk both">기록</i>'; mkTxt = " 기록"; }
+        else {
+          var hasCd = (rec.cardios && rec.cardios.length) || (rec.cardio != null && rec.cardio !== "");
+          if (hasCd) { mk = '<i class="mk cardio">유</i>'; mkTxt = " 유산소 기록"; }
+          else { mk = '<i class="mk both">기록</i>'; mkTxt = " 기록"; }
+        }
       }
       html += '<button type="button" class="cell' + (key === TODAY ? " today" : "") + (key === selDate ? " sel" : "") +
         '" data-date="' + key + '" aria-label="' + (view.m + 1) + '월 ' + d + '일' + mkTxt + '"><span>' + d + '</span>' + mk + '</button>';
@@ -883,6 +1164,7 @@
       var p = partsOf(rec);
       if (p.l) head += '<span class="badge lower">하체</span>';
       if (p.u) head += '<span class="badge upper">상체</span>';
+      if ((rec.cardios && rec.cardios.length) || (rec.cardio != null && rec.cardio !== "")) head += '<span class="badge cardio">유산소</span>';
     }
     head += '</div>';
 
@@ -904,14 +1186,25 @@
       body += '<div class="dtl-ex"><p class="dtl-name">' + esc(ex.name) + '</p><p class="dtl-sets">' + setsTxt + '</p></div>';
     });
 
+    (rec.cardios || []).forEach(function (c) {
+      var line = ((c.min != null && c.min !== "") ? Number(c.min) + "분" : "시간 미입력") + (c.note ? " · " + c.note : "");
+      body += '<div class="dtl-ex"><p class="dtl-name">' + esc(c.name) +
+        ' <span class="badge cardio">유산소</span></p><p class="dtl-sets">' +
+        (c.done ? '<b class="ok">' + esc(line) + '</b>' : esc(line)) + '</p></div>';
+    });
+
     var meta = "";
     if (totSets) meta += '<span>완료 ' + doneSets + "/" + totSets + "세트</span>";
     if (vol > 0) meta += '<span>볼륨 ' + fmtNum(Math.round(vol)) + 'kg</span>';
-    if (rec.cardio != null && rec.cardio !== "") meta += '<span>유산소 ' + rec.cardio + '분</span>';
+    var cdMin = 0;
+    (rec.cardios || []).forEach(function (c) { if (c.min != null && c.min !== "") cdMin += Number(c.min); });
+    if (rec.cardio != null && rec.cardio !== "") cdMin += Number(rec.cardio);
+    if (cdMin > 0) meta += '<span>유산소 ' + cdMin + '분</span>';
     if (rec.savedAt) meta += '<span>저장 ' + stamp(rec.savedAt) + '</span>';
 
     box.innerHTML = head + body +
       (meta ? '<div class="dtl-meta">' + meta + '</div>' : "") +
+      (rec.diet && String(rec.diet).trim() ? '<div class="dtl-diet"><b>🥗 식단</b>' + esc(rec.diet) + '</div>' : "") +
       (rec.memo && String(rec.memo).trim() ? '<p class="dtl-memo">' + esc(rec.memo) + '</p>' : "");
   }
 
@@ -973,12 +1266,17 @@
       keys.forEach(function (k) {
         var r = data.records[k] || {};
         if (!r.exercises || !Array.isArray(r.exercises)) r.exercises = [];
+        if (!Array.isArray(r.cardios)) r.cardios = [];
+        if (typeof r.diet !== "string") r.diet = "";
         r.date = k;
         DB.records[k] = r;
       });
       save();
       REC = DB.records[TODAY] || blankRecord(TODAY);
       if (!DB.records[TODAY]) DB.records[TODAY] = REC;
+      if (!REC.exercises) REC.exercises = [];
+      if (!Array.isArray(REC.cardios)) REC.cardios = [];
+      if (typeof REC.diet !== "string") REC.diet = "";
       renderToday();
       renderCalendar();
       toast(keys.length + "일 기록을 복원했어요");
