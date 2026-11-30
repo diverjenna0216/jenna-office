@@ -1,0 +1,32 @@
+{
+  "name": "할라피뇨 비서실",
+  "short_name": "할라피뇨 비서실",
+  "description": "제나님을 위한 할라피뇨의 하루 비서실 — 일정, 집중 타이머, 프로젝트, 여행 메모",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "theme_color": "#F7F5EE",
+  "background_color": "#F7F5EE",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
