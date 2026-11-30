@@ -113,7 +113,7 @@
   .sec-head .aside{font-size:10.5px;font-weight:700;color:var(--sage-deep);letter-spacing:-.1px;font-variant-numeric:tabular-nums}
 
   /* ── presets ─────────────────────────── */
-  .presets{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+  .presets{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:stretch;margin-bottom:12px}
   .preset{
     height:48px;border-radius:15px;font-size:12.5px;font-weight:800;letter-spacing:-.3px;
     display:inline-flex;align-items:center;justify-content:center;gap:5px;
@@ -122,8 +122,8 @@
   .preset:active{transform:scale(.98)}
   .preset.lower{background:var(--peach-soft);border:1px solid #F0D7C6;color:#8E4F2C}
   .preset.upper{background:var(--blue-soft);border:1px solid #D6E7F3;color:#3F6E8C}
-  .preset.add{height:44px;background:#fff;border:1px dashed #DCD3C0;color:#7B7464;font-weight:700;font-size:12px}
-  .preset.add.cardio{background:#FFFCF3;border-color:#E7D8B6;color:#8A6A22}
+  .preset.add{height:44px;margin:0;padding:0 12px;line-height:1;background:#fff;border:1px dashed #DCD3C0;color:#7B7464;font-weight:700;font-size:12px}
+  .preset.add.cdAdd{background:#FFFCF3;border-color:#E7D8B6;color:#8A6A22}
 
   .add-ex{
     background:var(--card);border:1px solid var(--line);border-radius:18px;
@@ -381,7 +381,7 @@
       <button type="button" class="preset lower" data-preset="lower">🍑 하체 Day</button>
       <button type="button" class="preset upper" data-preset="upper">🦢 상체 Day</button>
       <button type="button" class="preset add" id="addExBtn">+ 종목 추가</button>
-      <button type="button" class="preset add cardio" id="addCdBtn">+ 유산소 추가</button>
+      <button type="button" class="preset add cdAdd" id="addCdBtn">+ 유산소 추가</button>
     </div>
 
     <form class="add-ex" id="addExForm" hidden>
