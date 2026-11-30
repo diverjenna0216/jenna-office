@@ -968,7 +968,7 @@
 
   $("#addExBtn").addEventListener("click", function () {
     addForm.hidden = !addForm.hidden;
-    if (!addForm.hidden) { cdForm.hidden = true; addName.value = ""; addName.focus(); }
+    if (!addForm.hidden) { addCdForm.hidden = true; addName.value = ""; addName.focus(); }
   });
   $("#addExCancel").addEventListener("click", function () { addForm.hidden = true; });
   $$(".pchip").forEach(function (chip) {
