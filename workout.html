@@ -178,7 +178,7 @@
   .badge.lower{background:var(--peach-soft);color:#9A5731}
   .badge.upper{background:var(--blue-soft);color:#3F6E8C}
   .badge.free{background:#F3EFE3;color:#7E7767}
-  .badge.cardio{background:var(--amber-soft);color:#8A6A22}
+  .badge.cardioTag{background:var(--amber-soft);color:#8A6A22}
   .ex-del{flex:0 0 30px;width:30px;height:30px;border-radius:9px;display:grid;place-items:center;color:#C4BCAA}
   .ex-del:active{background:#FAEFE9;color:var(--peach)}
   .ex-edit{flex:0 0 30px;width:30px;height:30px;border-radius:9px;display:grid;place-items:center;color:#B4A98F}
@@ -293,7 +293,7 @@
   .mk.lower{background:#F4DAC8;color:#8E4F2C}
   .mk.upper{background:#D8E9F4;color:#3F6E8C}
   .mk.both{background:#EBDFC9;color:#7A5A2C}
-  .mk.cardio{background:#FBF0D6;color:#8A6A22}
+  .mk.cardioMark{background:#FBF0D6;color:#8A6A22}
   .legend{display:flex;align-items:center;justify-content:center;gap:11px;margin-top:9px;font-size:9.5px;color:#8B8371;letter-spacing:-.1px}
   .legend i{display:inline-block;width:7px;height:7px;border-radius:2px;margin-right:4px;vertical-align:middle}
   .legend i.l{background:#F4DAC8}
@@ -767,7 +767,7 @@
     return '<article class="ex cd' + (done ? " done" : "") + '" data-c="' + ci + '">' +
       '<div class="ex-head">' +
         '<button type="button" class="ex-name" data-act="rename" aria-label="' + esc(c.name) + ' 이름 수정">' + esc(c.name) + '</button>' +
-        '<span class="badge cardio">유산소</span>' +
+        '<span class="badge cardioTag">유산소</span>' +
         '<button type="button" class="ex-edit" aria-label="' + esc(c.name) + ' 이름 수정" data-act="rename">' +
           '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.2 19.8h4.1L19.1 9a2.2 2.2 0 000-3.1l-.9-.9a2.2 2.2 0 00-3.1 0L4.2 15.7z"/><path d="M14.1 6.1l3.8 3.8"/></svg>' +
         '</button>' +
@@ -1143,7 +1143,7 @@
         else if (p.u) { mk = '<i class="mk upper">상</i>'; mkTxt = " 상체 기록"; }
         else {
           var hasCd = (rec.cardios && rec.cardios.length) || (rec.cardio != null && rec.cardio !== "");
-          if (hasCd) { mk = '<i class="mk cardio">유</i>'; mkTxt = " 유산소 기록"; }
+          if (hasCd) { mk = '<i class="mk cardioMark">유</i>'; mkTxt = " 유산소 기록"; }
           else { mk = '<i class="mk both">기록</i>'; mkTxt = " 기록"; }
         }
       }
@@ -1164,7 +1164,7 @@
       var p = partsOf(rec);
       if (p.l) head += '<span class="badge lower">하체</span>';
       if (p.u) head += '<span class="badge upper">상체</span>';
-      if ((rec.cardios && rec.cardios.length) || (rec.cardio != null && rec.cardio !== "")) head += '<span class="badge cardio">유산소</span>';
+      if ((rec.cardios && rec.cardios.length) || (rec.cardio != null && rec.cardio !== "")) head += '<span class="badge cardioTag">유산소</span>';
     }
     head += '</div>';
 
@@ -1189,7 +1189,7 @@
     (rec.cardios || []).forEach(function (c) {
       var line = ((c.min != null && c.min !== "") ? Number(c.min) + "분" : "시간 미입력") + (c.note ? " · " + c.note : "");
       body += '<div class="dtl-ex"><p class="dtl-name">' + esc(c.name) +
-        ' <span class="badge cardio">유산소</span></p><p class="dtl-sets">' +
+        ' <span class="badge cardioTag">유산소</span></p><p class="dtl-sets">' +
         (c.done ? '<b class="ok">' + esc(line) + '</b>' : esc(line)) + '</p></div>';
     });
 
