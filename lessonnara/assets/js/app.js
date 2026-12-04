@@ -1607,7 +1607,7 @@
   }
   function kindOptionsByGroup(group, selected) {
     if (!group) return '<option value="">과목을 먼저 선택</option>';
-    return Object.keys(API.KIND[group] || {}).map((k) => {
+    return '<option value="">세부 악기 선택</option>' + Object.keys(API.KIND[group] || {}).map((k) => {
       let label = API.KIND[group][k];
       if (Number(group) === 1 && Number(k) === 3) label = '피아노(클래식)';
       return '<option value="' + k + '"' + (String(k) === String(selected) ? ' selected' : '') + '>' + esc(label) + '</option>';
