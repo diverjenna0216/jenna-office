@@ -314,14 +314,48 @@
     '</a>';
   }
 
+  function groupsLabel(groups, opts) {
+    opts = opts || {};
+    if (!groups || !groups.length) return '지역 협의';
+    const hi = opts.highlight || '';
+    const fmt = (g) => {
+      let gus = g.gus.slice();
+      if (hi && gus.indexOf(hi) >= 0) gus = [hi].concat(gus.filter((x) => x !== hi));
+      return g.sido + ' ' + (gus.length ? (opts.full ? gus.join(' · ') : gus.slice(0, 2).join(' · ')) : '전체');
+    };
+    let ordered = groups;
+    if (hi) {
+      const idx = groups.findIndex((g) => g.gus.indexOf(hi) >= 0);
+      if (idx > 0) ordered = [groups[idx]].concat(groups.slice(0, idx)).concat(groups.slice(idx + 1));
+    }
+    if (opts.full) return ordered.map(fmt).join(' / ');
+    const first = ordered[0];
+    let text = fmt(first);
+    const extra = (first.gus.length > 2 ? first.gus.length - 2 : 0) + (ordered.length - 1);
+    if (extra > 0) text += ' 외 ' + extra + '곳';
+    return text;
+  }
+
+  function areaLabel(t) { return groupsLabel(t.areaGroups, { highlight: teacherState.gu }); }
+
+  function areaChips(t) {
+    const out = [];
+    (t.areaGroups || []).forEach((g) => {
+      if (!g.gus.length) out.push(g.sido + ' 전체');
+      else g.gus.forEach((gu) => out.push(g.sido + ' ' + gu));
+    });
+    return out;
+  }
+
   function teacherCard(t, i) {
+    const name = D.maskName(t.name);
     return '<button class="teacher-card" data-action="teacher-modal" data-id="' + t.id + '" type="button">' +
       '<span class="teacher-top">' +
-        '<span class="avatar-lg ' + (t.gender === 'M' ? 'm' : 'f') + '">' + esc(t.name.slice(0, 1)) + '</span>' +
-        '<span><span class="teacher-name-row"><span class="teacher-name">' + esc(t.name) + ' 선생님</span>' + (t.verified ? regBadge('전공 인증', 'sm') : '') + '</span>' +
+        '<span class="avatar-lg ' + (t.gender === 'M' ? 'm' : 'f') + '">' + esc(name.slice(0, 1)) + '</span>' +
+        '<span><span class="teacher-name-row"><span class="teacher-name">' + esc(name) + ' 선생님</span>' + (t.verified ? regBadge('전공 인증', 'sm') : '') + '</span>' +
         '<span class="teacher-meta">' + esc(t.subject) + ' · ' + (t.gender === 'M' ? '남자' : '여자') + ' 선생님</span></span>' +
       '</span>' +
-      '<span class="teacher-area">' + ICON.pin + ' ' + esc(t.area) + '</span>' +
+      '<span class="teacher-area">' + ICON.pin + ' 레슨 가능: ' + esc(areaLabel(t)) + '</span>' +
       '<span class="teacher-foot"><span class="date">등록 ' + esc(t.date) + '</span><span class="go">프로필 보기' + ICON.chevron + '</span></span>' +
     '</button>';
   }
@@ -879,14 +913,40 @@
   /* =========================================================
      TEACHERS
      ========================================================= */
-  const teacherState = { gender: 'F', subject: '', q: '', shown: 12 };
+  const teacherState = { gender: 'F', subject: '', q: '', sido: '', gu: '', instrument: '', shown: 12 };
+
+  function teacherGuOptions(sido, selected) {
+    if (!sido) return '<option value="">구·군 선택</option>';
+    const set = [];
+    D.teachers.forEach((t) => (t.areaGroups || []).forEach((g) => {
+      if (g.sido === sido) g.gus.forEach((gu) => { if (set.indexOf(gu) < 0) set.push(gu); });
+    }));
+    set.sort((a, b) => a.localeCompare(b, 'ko'));
+    return '<option value="">구·군 전체</option>' + set.map((gu) => '<option value="' + esc(gu) + '"' + (selected === gu ? ' selected' : '') + '>' + esc(gu) + '</option>').join('');
+  }
+
+  function instrumentSelectOptions(selected) {
+    return '<option value="">악기 전체</option>' + Object.keys(D.instruments).map((g) =>
+      '<optgroup label="' + esc(g) + '">' + D.instruments[g].map((i) => '<option value="' + esc(i) + '"' + (selected === i ? ' selected' : '') + '>' + esc(i) + '</option>').join('') + '</optgroup>'
+    ).join('');
+  }
 
   function pageTeachers() {
     const q = currentQuery();
     teacherState.gender = q.gender === 'M' ? 'M' : 'F';
-    teacherState.q = q.region || '';
+    teacherState.q = '';
     teacherState.subject = '';
+    teacherState.sido = '';
+    teacherState.gu = '';
+    teacherState.instrument = '';
     teacherState.shown = 12;
+    if (q.region) {
+      if (D.pickerSidos.indexOf(q.region) >= 0) teacherState.sido = q.region;
+      else teacherState.q = q.region;
+    }
+    if (q.sido) teacherState.sido = q.sido;
+    if (q.gu) teacherState.gu = q.gu;
+    if (q.subject) teacherState.subject = q.subject;
     const counts = { M: D.stats.teachersM, F: D.stats.teachersF };
     const html = pageHead('선생님 찾기', '남자 선생님과 여자 선생님을 과목·지역으로 찾아보세요. 등록된 프로필을 확인하고 레슨을 문의할 수 있습니다.', [['레슨신청'], ['선생님 찾기']]) +
       '<div class="page-body"><div class="container">' +
@@ -897,12 +957,19 @@
           '</div>' +
           '<a class="btn btn-primary btn-sm" href="#/teacher-register">선생님 등록</a>' +
         '</div>' +
-        '<div class="filter-bar" style="margin-bottom:14px">' +
-          '<div class="field-inline grow">' + ICON.search + '<input class="input" id="teacher-q" type="search" placeholder="지역으로 검색 (예: 강남구, 수원, 서울)" value="' + esc(teacherState.q) + '" aria-label="지역 검색" /></div>' +
+        '<div class="filter-bar" style="margin-bottom:12px">' +
+          '<div class="field-inline grow">' + ICON.search + '<input class="input" id="teacher-q" type="search" placeholder="지역·악기 검색 (예: 서초구, 리코더)" value="' + esc(teacherState.q) + '" aria-label="지역·악기 검색" /></div>' +
+          '<select class="input" id="teacher-sido" aria-label="시·도 선택" style="max-width:112px">' +
+            '<option value="">시·도 전체</option>' + D.pickerSidos.map((s) => '<option value="' + esc(s) + '"' + (teacherState.sido === s ? ' selected' : '') + '>' + esc(s) + '</option>').join('') +
+          '</select>' +
+          '<select class="input" id="teacher-gu" aria-label="구·군 선택" style="max-width:124px"' + (teacherState.sido ? '' : ' disabled') + '>' +
+            teacherGuOptions(teacherState.sido, teacherState.gu) +
+          '</select>' +
+          '<select class="input full" id="teacher-instrument" aria-label="악기 선택" style="max-width:154px">' + instrumentSelectOptions(teacherState.instrument) + '</select>' +
         '</div>' +
         '<div class="chip-row scroll-x" id="teacher-subjects" style="margin-bottom:16px">' +
-          '<button class="chip active" data-action="teacher-subject" data-value="">전체 과목</button>' +
-          D.subjectGroups.map((g) => '<button class="chip" data-action="teacher-subject" data-value="' + esc(g.name) + '">' + esc(g.name) + '</button>').join('') +
+          '<button class="chip' + (teacherState.subject ? '' : ' active') + '" data-action="teacher-subject" data-value="">전체 과목</button>' +
+          D.teacherSubjects.map((name) => '<button class="chip' + (teacherState.subject === name ? ' active' : '') + '" data-action="teacher-subject" data-value="' + esc(name) + '">' + esc(name) + '</button>').join('') +
         '</div>' +
         '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;flex-wrap:wrap;gap:8px">' +
           '<p style="font-size:13px;color:var(--muted)">최근 등록 프로필 <b id="teacher-total" style="color:var(--violet-700)">0</b>명 표시</p>' +
@@ -910,6 +977,7 @@
         '</div>' +
         '<div id="teacher-list" class="teacher-grid"></div>' +
         '<div style="text-align:center;margin-top:22px"><button class="btn btn-ghost" id="teacher-more" data-action="teacher-more">선생님 더 보기</button></div>' +
+        '<p style="font-size:12px;color:var(--muted);margin-top:14px;line-height:1.7">선생님 보호를 위해 공개 프로필에는 이름을 ‘최OO’처럼 마스킹하고, 거주지 주소 대신 <b>방문 레슨이 가능한 시·도·구·군</b>만 표시합니다.</p>' +
       '</div></div>';
 
     return { title: '선생님 찾기 — 레슨나라', html: html, after: initTeachers };
@@ -918,10 +986,17 @@
   function filterTeachers() {
     return D.teachers.filter((t) => {
       if (t.gender !== teacherState.gender) return false;
-      if (teacherState.subject && t.subject !== teacherState.subject) return false;
+      if (teacherState.subject && t.subjectGroup !== teacherState.subject) return false;
+      if (teacherState.instrument && (t.instruments || []).indexOf(teacherState.instrument) < 0) return false;
+      if (teacherState.sido) {
+        const gs = (t.areaGroups || []).filter((g) => g.sido === teacherState.sido);
+        if (!gs.length) return false;
+        if (teacherState.gu && !gs.some((g) => !g.gus.length || g.gus.indexOf(teacherState.gu) >= 0)) return false;
+      }
       if (teacherState.q) {
-        const q = teacherState.q.replace(/\s/g, '');
-        if ((t.area + ' ' + t.name + ' ' + t.subject).replace(/\s/g, '').indexOf(q) < 0) return false;
+        const kw = teacherState.q.replace(/\s/g, '');
+        const hay = [D.maskName(t.name), t.subject, t.subjectGroup, t.area, areaChips(t).join(' '), (t.instruments || []).join(' ')].join(' ').replace(/\s/g, '');
+        if (hay.indexOf(kw) < 0) return false;
       }
       return true;
     });
@@ -949,21 +1024,50 @@
       clearTimeout(t);
       t = setTimeout(() => { teacherState.q = q.value.trim(); teacherState.shown = 12; renderTeacherList(); }, 160);
     });
+    const sido = document.getElementById('teacher-sido');
+    const gu = document.getElementById('teacher-gu');
+    if (sido) sido.addEventListener('change', () => {
+      teacherState.sido = sido.value;
+      teacherState.gu = '';
+      teacherState.shown = 12;
+      if (gu) {
+        gu.innerHTML = teacherGuOptions(sido.value);
+        gu.disabled = !sido.value;
+      }
+      renderTeacherList();
+    });
+    if (gu) gu.addEventListener('change', () => {
+      teacherState.gu = gu.value;
+      teacherState.shown = 12;
+      renderTeacherList();
+    });
+    const ins = document.getElementById('teacher-instrument');
+    if (ins) ins.addEventListener('change', () => {
+      teacherState.instrument = ins.value;
+      teacherState.shown = 12;
+      if (ins.value && D.subjectGroupOf[ins.value]) {
+        teacherState.subject = D.subjectGroupOf[ins.value];
+        document.querySelectorAll('[data-action="teacher-subject"]').forEach((el) => el.classList.toggle('active', el.dataset.value === teacherState.subject));
+      }
+      renderTeacherList();
+    });
   }
 
   function openTeacherModal(id) {
     const t = D.teachers.find((x) => String(x.id) === String(id));
     if (!t) return;
-    const areas = t.area.split(/[,/]/).map((s) => s.trim()).filter(Boolean);
+    const name = D.maskName(t.name);
+    const areas = areaChips(t);
     openModal(
       '<div class="modal-head"><div><h2>선생님 프로필</h2><p>프로필 번호 ' + t.id + '</p></div><button class="modal-close" data-modal-close aria-label="닫기">' + ICON.close + '</button></div>' +
       '<div class="modal-body">' +
         '<div class="profile-hero">' +
-          '<span class="avatar-lg ' + (t.gender === 'M' ? 'm' : 'f') + '">' + esc(t.name.slice(0, 1)) + '</span>' +
-          '<div><h3>' + esc(t.name) + ' 선생님</h3><div class="meta">' + esc(t.subject) + ' · ' + (t.gender === 'M' ? '남자' : '여자') + ' 선생님</div>' +
+          '<span class="avatar-lg ' + (t.gender === 'M' ? 'm' : 'f') + '">' + esc(name.slice(0, 1)) + '</span>' +
+          '<div><h3>' + esc(name) + ' 선생님</h3><div class="meta">' + esc(t.subject) + ' · ' + (t.gender === 'M' ? '남자' : '여자') + ' 선생님</div>' +
           '<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">' + (t.verified ? regBadge('전공 인증') : '<span class="pill pill-gray">기본 등록</span>') + '<span class="pill pill-mint">' + ICON.shield + '레슨 매니저 확인</span></div></div>' +
         '</div>' +
-        '<div class="profile-block"><h4>레슨 가능 지역</h4><div class="area-chips">' + areas.map((a) => '<span>' + esc(a) + '</span>').join('') + '</div></div>' +
+        '<div class="profile-block"><h4>레슨 가능 지역</h4><div class="area-chips">' + (areas.length ? areas.map((a) => '<span>' + esc(a) + '</span>').join('') : '<span>지역 협의</span>') + '</div>' +
+        '<p style="font-size:12px;color:var(--muted);margin-top:8px;line-height:1.65">표시된 지역은 선생님이 <b>방문 레슨이 가능한 곳</b>입니다. 거주지(집 주소)와 상세 주소는 공개하지 않습니다.</p></div>' +
         '<div class="profile-block"><h4>등록 정보</h4><dl class="kv">' +
           '<dt>과목 분류</dt><dd>' + esc(t.subject) + '</dd>' +
           '<dt>프로필 번호</dt><dd>' + t.id + '</dd>' +
@@ -972,7 +1076,7 @@
         '<div class="thread-empty" style="margin-top:16px">학력·경력·레슨 스타일 등 상세 소개는 레슨 매니저가 확인 후 안내드립니다. ‘전공 인증’ 배지가 있는 선생님은 전공 사실을 확인한 프로필입니다.</div>' +
       '</div>' +
       '<div class="modal-foot"><button class="btn btn-primary" data-action="kakao">' + ICON.chat + '이 선생님 문의</button><a class="btn btn-ghost" href="#/request" data-modal-close>레슨 신청</a></div>',
-      { label: t.name + ' 선생님 프로필' }
+      { label: name + ' 선생님 프로필' }
     );
   }
 
@@ -1267,7 +1371,63 @@
   /* =========================================================
      선생님 등록 — 2단계 (선(先) 간편 등록 → 후(後) 선택 인증)
      ========================================================= */
-  let regState = { app: null, method: 'docs' };
+  let regState = { app: null, method: 'docs', areas: [], activeSido: '서울' };
+
+  /* ---------- 방문 레슨 가능 지역 선택기 (시·도 → 구·군 다중 선택) ---------- */
+  function regAreaHas(sido, gu) {
+    return regState.areas.some((a) => a.sido === sido && (a.gu || '') === (gu || ''));
+  }
+
+  function regAreasSorted() {
+    return regState.areas.slice().sort((a, b) => {
+      const d = D.pickerSidos.indexOf(a.sido) - D.pickerSidos.indexOf(b.sido);
+      if (d) return d;
+      return String(a.gu || '').localeCompare(String(b.gu || ''), 'ko');
+    });
+  }
+
+  function regAreaHtml() {
+    const tags = regState.areas.length
+      ? regAreasSorted().map((a) => '<button type="button" class="area-tag" data-action="reg-area-remove" data-sido="' + esc(a.sido) + '" data-gu="' + esc(a.gu || '') + '">' + esc(a.sido + ' ' + (a.gu || '전체')) + ' <span aria-hidden="true">×</span></button>').join('')
+      : '<span class="area-empty">아래에서 시·도를 고르고 구·군을 탭해 추가하세요.</span>';
+    const sidos = D.pickerSidos.map((s) => '<button type="button" class="chip' + (s === regState.activeSido ? ' active' : '') + '" data-action="reg-sido" data-sido="' + esc(s) + '">' + esc(s) + '</button>').join('');
+    const list = D.districtList(regState.activeSido);
+    const chips = '<button type="button" class="chip' + (regAreaHas(regState.activeSido, '') ? ' active' : '') + '" data-action="reg-area-all" data-sido="' + esc(regState.activeSido) + '">' + esc(regState.activeSido) + ' 전체</button>' +
+      list.map((gu) => '<button type="button" class="chip' + (regAreaHas(regState.activeSido, gu) ? ' active' : '') + '" data-action="reg-area-toggle" data-sido="' + esc(regState.activeSido) + '" data-gu="' + esc(gu) + '">' + esc(gu) + '</button>').join('');
+    return '<div class="reg-area-tags">' + tags + '</div>' +
+      '<div class="chip-row scroll-x reg-area-sidos">' + sidos + '</div>' +
+      '<div class="chip-row reg-area-gus">' + chips + '</div>';
+  }
+
+  function renderRegAreas() {
+    const box = document.getElementById('reg-area-picker');
+    if (box) box.innerHTML = regAreaHtml();
+    const hidden = document.getElementById('tr-areas');
+    if (hidden) hidden.value = regState.areas.length ? JSON.stringify(regAreasSorted()) : '';
+    const field = document.getElementById('reg-area-field');
+    if (field && regState.areas.length) field.classList.remove('has-error');
+  }
+
+  function mergeGroups(list) {
+    const out = [];
+    (list || []).forEach((g) => {
+      if (!g || !g.sido) return;
+      let hit = out.filter((x) => x.sido === g.sido)[0];
+      if (!hit) { hit = { sido: g.sido, gus: [], whole: false }; out.push(hit); }
+      if (!g.gus || !g.gus.length) hit.whole = true;
+      else g.gus.forEach((gu) => { if (hit.gus.indexOf(gu) < 0) hit.gus.push(gu); });
+    });
+    return out.map((g) => ({ sido: g.sido, gus: g.whole ? [] : g.gus }));
+  }
+
+  function appAreaGroups(app) {
+    let areas = app.areas;
+    if (typeof areas === 'string') { try { areas = JSON.parse(areas || '[]'); } catch (e) { areas = []; } }
+    if (areas && areas.length) return mergeGroups(areas.map((a) => ({ sido: a.sido, gus: a.gu ? [a.gu] : [] })));
+    if (app.areaGroups && app.areaGroups.length) return mergeGroups(app.areaGroups);
+    if (app.sido) return [{ sido: app.sido, gus: app.area ? [app.area] : [] }];
+    return [];
+  }
 
   function regBadge(text, cls) {
     return '<span class="pill pill-verified' + (cls ? ' ' + cls : '') + '">' + ICON.badge + (text || '전공 인증') + '</span>';
@@ -1312,7 +1472,7 @@
   }
 
   function pageTeacherRegister() {
-    regState = { app: null, method: 'docs' };
+    regState = { app: null, method: 'docs', areas: [], activeSido: '서울' };
     const html = pageHead('선생님 등록', '이름·연락처·과목·지역만 있으면 1분 만에 등록됩니다. 전공 인증은 등록 후 원할 때 선택하세요.', [['레슨신청'], ['선생님 등록']]) +
       '<div class="page-body"><div class="container">' +
         '<div class="layout-side">' +
@@ -1336,8 +1496,12 @@
         '<h3>간편 기본 등록 <span class="reg-opt">필수</span></h3>' +
         '<p class="hint">아래 항목만 채우면 끝나요. 나머지 확인은 레슨 매니저가 연결 과정에서 도와드립니다.</p>' +
       '</div>' +
+      '<div class="privacy-box" style="margin-top:0;margin-bottom:18px"><b>' + ICON.shield + '이름과 지역은 이렇게 보호해요</b><ul>' +
+        '<li>이름은 <strong>‘최OO’</strong>으로 마스킹되고, 상세 거주 지역(집 주소)은 공개되지 않아요.</li>' +
+        '<li>주소 대신 <strong>방문 레슨이 가능한 구·군</strong>만 선택해 주세요. 공개 프로필에는 이 지역만 표시되고, 조건에 맞는 레슨을 찾는 데 쓰입니다.</li>' +
+      '</ul></div>' +
       '<div class="grid-2">' +
-        '<div class="field"><label for="tr-name">활동명 (또는 이름)' + req() + '</label><input class="input" id="tr-name" name="name" data-label="활동명" required placeholder="예: 김하늘 / 피아노 제나 선생님" /><span class="err">활동명을 입력해주세요.</span></div>' +
+        '<div class="field"><label for="tr-name">활동명 (또는 이름)' + req() + '</label><input class="input" id="tr-name" name="name" data-label="활동명" required placeholder="예: 김하늘" /><span class="err">활동명을 입력해주세요.</span><p class="field-help" data-role="name-mask">공개 프로필에는 ‘최OO’ 선생님처럼 마스킹되어 표시됩니다.</p></div>' +
         '<div class="field"><label for="tr-subject">레슨 과목' + req() + '</label><select class="input" id="tr-subject" name="subject" data-label="레슨 과목" required>' + instrumentOptions() + '</select><span class="err">레슨 과목을 선택해주세요.</span></div>' +
       '</div>' +
       '<div class="field"><label>연락 방법' + req() + '</label><div class="check-row">' +
@@ -1345,9 +1509,12 @@
         '<label class="check"><input type="radio" name="contactType" value="kakao" />카카오톡 ID</label>' +
       '</div><span class="err">연락 방법을 선택해주세요.</span></div>' +
       '<div class="field"><label for="tr-contact">연락처' + req() + '</label><input class="input" id="tr-contact" name="contact" data-label="연락처" required inputmode="tel" placeholder="010-0000-0000" /><span class="err">연락처를 입력해주세요.</span><p class="field-help" data-role="contact-help">' + contactHelp('phone') + '</p></div>' +
-      '<div class="grid-2">' +
-        '<div class="field"><label for="tr-sido">가능 지역 (시·도)' + req() + '</label><select class="input" id="tr-sido" name="sido" data-label="가능 지역" required><option value="">선택</option>' + D.sidos.map((s) => '<option>' + esc(s) + '</option>').join('') + '</select><span class="err">가능 지역(시·도)을 선택해주세요.</span></div>' +
-        '<div class="field"><label for="tr-area">가능 지역 (구·군)</label><input class="input" id="tr-area" name="area" placeholder="예: 연수구, 송도 (선택)" /></div>' +
+      '<div class="field" id="reg-area-field">' +
+        '<label>방문 레슨 가능 지역' + req() + '</label>' +
+        '<p class="field-help" style="margin:-2px 0 10px">거주지 주소가 아닌 <strong>방문 레슨이 가능한 구·군</strong>만 선택해 주세요. 이름도 ‘최OO’으로 마스킹되어 노출됩니다.</p>' +
+        '<div id="reg-area-picker">' + regAreaHtml() + '</div>' +
+        '<input type="hidden" name="areas" id="tr-areas" value="" />' +
+        '<span class="err">방문 레슨 가능 지역을 하나 이상 선택해주세요.</span>' +
       '</div>' +
       '<div class="field"><label for="tr-intro">한 줄 소개 · 경력 요약' + req() + '</label><textarea class="input" id="tr-intro" name="intro" data-label="한 줄 소개" required maxlength="120" rows="3" placeholder="예: 00대학교 피아노 전공, 초등 방문레슨 5년 했습니다."></textarea><span class="err">한 줄 소개를 입력해주세요.</span><p class="field-help">전공·경력·레슨 스타일 중 보여주고 싶은 것을 한 줄로 적어주세요. (120자 이내)</p></div>' +
       '<div class="agree-box"><label><input type="checkbox" name="agree" data-label="최소 정보 수집 동의" required />프로필 등록을 위한 최소 정보(활동명·연락처·과목·지역·소개) 수집에 동의합니다.</label><span class="err">최소 정보 수집에 동의해주세요.</span><p class="field-help" style="margin:8px 0 0 27px">수집한 정보는 레슨 연결 목적으로만 사용합니다. 이 화면은 리뉴얼 시연용으로 실제 서버 전송 없이 이 기기에만 저장됩니다.</p></div>' +
@@ -1394,20 +1561,22 @@
   }
 
   function regProfilePreview(app, state) {
-    const initial = esc(String(app.name || '선').slice(0, 1));
+    const name = D.maskName(app.name);
+    const groups = appAreaGroups(app);
     return '<div class="reg-preview">' +
       '<p class="reg-preview-label">내 프로필 미리보기</p>' +
       '<div class="teacher-card reg-preview-card">' +
         '<span class="teacher-top">' +
-          '<span class="avatar-lg f">' + initial + '</span>' +
-          '<span><span class="teacher-name-row"><span class="teacher-name">' + esc(app.name) + ' 선생님</span>' + (state === 'pending' ? regBadge('전공 인증', 'sm') : '') + '</span>' +
-          '<span class="teacher-meta">' + esc(app.subject) + ' 레슨 · ' + esc(app.sido) + ' ' + esc(app.area || '') + '</span></span>' +
+          '<span class="avatar-lg f">' + esc(name.slice(0, 1)) + '</span>' +
+          '<span><span class="teacher-name-row"><span class="teacher-name">' + esc(name) + ' 선생님</span>' + (state === 'pending' ? regBadge('전공 인증', 'sm') : '') + '</span>' +
+          '<span class="teacher-meta">' + esc(app.subject) + ' 레슨 · ' + esc(groupsLabel(groups, { full: true })) + '</span></span>' +
         '</span>' +
-        '<span class="teacher-area">' + ICON.pin + ' ' + esc(app.sido) + ' ' + esc(app.area || '전체') + ' · ' + esc(app.intro) + '</span>' +
+        '<span class="teacher-area">' + ICON.pin + ' 레슨 가능: ' + esc(groupsLabel(groups, { full: true })) + '</span>' +
+        (app.intro ? '<span class="teacher-intro">' + esc(app.intro) + '</span>' : '') +
         (state === 'pending' ? '' : '<span class="reg-badge-slot">' + ICON.badge + '전공 인증을 신청하면 이 자리에 배지가 표시됩니다</span>') +
         '<span class="teacher-foot"><span class="date">오늘 등록</span><span class="go">프로필 보기' + ICON.chevron + '</span></span>' +
       '</div>' +
-      '<div class="reg-later" style="margin-top:12px"><b>전공 인증 배지란?</b><p>졸업·재학 사실이나 전공을 확인한 선생님에게만 붙는 배지예요. 서류 1장, 학교 웹메일, 영상 링크, 카카오톡 중 편한 방법 하나로 신청할 수 있습니다.</p></div>' +
+      '<div class="reg-later" style="margin-top:12px"><b>이렇게 보여요</b><p>이름은 <strong>‘' + esc(name) + '’</strong>으로 마스킹되고, 상세 거주 지역(집 주소)은 공개되지 않아요. 주소 대신 고른 <strong>방문 레슨 가능 구·군</strong>만 표시됩니다.</p></div>' +      '<div class="reg-later" style="margin-top:12px"><b>전공 인증 배지란?</b><p>졸업·재학 사실이나 전공을 확인한 선생님에게만 붙는 배지예요. 서류 1장, 학교 웹메일, 영상 링크, 카카오톡 중 편한 방법 하나로 신청할 수 있습니다.</p></div>' +
     '</div>';
   }
 
@@ -1429,9 +1598,9 @@
         '<div><b>간편 등록 완료! 프로필이 등록되었습니다</b>' +
           '<p>접수번호 <b style="color:var(--violet-800)">' + esc(app.id) + '</b> · 선생님 목록에 프로필이 올라가 새로 들어온 레슨에 바로 지원할 수 있어요.</p>' +
           '<div class="reg-summary">' +
-            '<span><b>활동명</b>' + esc(app.name) + '</span>' +
+            '<span><b>공개 표시명</b>' + esc(D.maskName(app.name)) + '</span>' +
             '<span><b>과목</b>' + esc(app.subject) + '</span>' +
-            '<span><b>지역</b>' + esc(app.sido) + ' ' + esc(app.area || '') + '</span>' +
+            '<span><b>레슨 가능</b>' + esc(groupsLabel(appAreaGroups(app))) + '</span>' +
             '<span><b>' + contactLabel + '</b>' + esc(app.contact) + '</span>' +
           '</div>' +
         '</div>' +
@@ -1476,8 +1645,8 @@
           : '전공 인증은 나중에 언제든 신청할 수 있습니다. 지금은 등록된 프로필로 레슨을 지원해 보세요.') + '</p>' +
         '<div class="success-meta">' +
           '<span>접수번호 <b>' + esc(app.id) + '</b></span>' +
-          '<span>활동명 <b>' + esc(app.name) + '</b> · ' + esc(app.subject) + '</span>' +
-          '<span>레슨 가능지역 <b>' + esc(app.sido) + ' ' + esc(app.area || '') + '</b></span>' +
+          '<span>공개 표시명 <b>' + esc(D.maskName(app.name)) + '</b> · ' + esc(app.subject) + '</span>' +
+          '<span>레슨 가능지역 <b>' + esc(groupsLabel(appAreaGroups(app))) + '</b></span>' +
           '<span>전공 인증 <b>' + (pending ? '검토 중' : '미신청 (나중에 가능)') + '</b></span>' +
         '</div>' +
         '<div style="display:flex;gap:8px;justify-content:center;margin-top:26px;flex-wrap:wrap">' +
@@ -1621,8 +1790,21 @@
         toast(cMsg);
         return;
       }
+      let areaSel = [];
+      try { areaSel = JSON.parse(data.areas || '[]'); } catch (err) { areaSel = []; }
+      if (!Array.isArray(areaSel) || !areaSel.length) {
+        const areaField = document.getElementById('reg-area-field');
+        if (areaField) { areaField.classList.add('has-error'); scrollToEl(areaField); }
+        toast('방문 레슨 가능 지역을 하나 이상 선택해주세요.');
+        return;
+      }
       const id = nextSeq('TR');
-      const rec = Object.assign({ id: id, at: today(), verified: '' }, data);
+      const rec = Object.assign({ id: id, at: today(), verified: '' }, data, {
+        areas: areaSel,
+        areaGroups: areaSel.map((a) => ({ sido: a.sido, gus: a.gu ? [a.gu] : [] })),
+        sido: areaSel[0].sido,
+        area: areaSel.map((a) => a.sido + ' ' + (a.gu || '전체')).join(', '),
+      });
       S.teacherApps.push(rec);
       save();
       renderRegisterStep2(rec);
@@ -1708,6 +1890,18 @@
     if (!form) return;
     e.preventDefault();
     handleSubmit(form);
+  });
+
+  /* 활동명을 입력하면 공개 표시명(마스킹)을 바로 보여줌 */
+  document.addEventListener('input', (e) => {
+    const el = e.target;
+    if (!el || el.id !== 'tr-name') return;
+    const hint = document.querySelector('[data-role="name-mask"]');
+    if (!hint) return;
+    const v = String(el.value || '').trim();
+    hint.textContent = v
+      ? '공개 프로필에는 ‘' + D.maskName(v) + '’ 선생님으로 표시됩니다.'
+      : '공개 프로필에는 ‘최OO’ 선생님처럼 마스킹되어 표시됩니다.';
   });
 
   /* chip day toggling + 선생님 등록 위저드 */
@@ -1865,6 +2059,11 @@
         teacherState.subject = el.dataset.value;
         teacherState.shown = 12;
         document.querySelectorAll('[data-action="teacher-subject"]').forEach((t) => t.classList.toggle('active', t.dataset.value === teacherState.subject));
+        if (teacherState.subject && teacherState.instrument && D.subjectGroupOf[teacherState.instrument] !== teacherState.subject) {
+          teacherState.instrument = '';
+          const insSel = document.getElementById('teacher-instrument');
+          if (insSel) insSel.value = '';
+        }
         renderTeacherList();
         break;
       case 'teacher-more':
@@ -1893,6 +2092,34 @@
       case 'reg-skip':
         if (regState.app) renderRegisterFinish(regState.app, 'skipped');
         break;
+      case 'reg-sido':
+        regState.activeSido = el.dataset.sido;
+        renderRegAreas();
+        break;
+      case 'reg-area-toggle': {
+        const sido = el.dataset.sido;
+        const gu = el.dataset.gu;
+        const exists = regState.areas.some((a) => a.sido === sido && a.gu === gu);
+        regState.areas = regState.areas.filter((a) => !(a.sido === sido && (a.gu === gu || (gu && !a.gu))));
+        if (!exists) regState.areas.push({ sido: sido, gu: gu });
+        renderRegAreas();
+        break;
+      }
+      case 'reg-area-all': {
+        const sido = el.dataset.sido;
+        const on = regState.areas.some((a) => a.sido === sido && !a.gu);
+        regState.areas = regState.areas.filter((a) => a.sido !== sido);
+        if (!on) regState.areas.push({ sido: sido, gu: '' });
+        renderRegAreas();
+        break;
+      }
+      case 'reg-area-remove': {
+        const sido = el.dataset.sido;
+        const gu = el.dataset.gu || '';
+        regState.areas = regState.areas.filter((a) => !(a.sido === sido && (a.gu || '') === gu));
+        renderRegAreas();
+        break;
+      }
       case 'reg-verify-later':
         if (regState.app) renderRegisterStep2(regState.app);
         break;

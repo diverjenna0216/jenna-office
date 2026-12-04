@@ -36,7 +36,7 @@ window.LN = (function () {
     {
       key: 'piano',
       name: '피아노',
-      instruments: '반주 / 오르간 / 피아노',
+      instruments: '클래식피아노 / 실용음악피아노 / 반주 / 오르간',
       rows: [
         { dur: '40분', m4: '10만원~', m8: '16만원~' },
         { dur: '50분', m4: '11만원~', m8: '18만원~' },
@@ -47,7 +47,7 @@ window.LN = (function () {
     {
       key: 'classic',
       name: '클래식악기',
-      instruments: '금관 / 더블베이스 / 마린바 / 만돌린 / 바순 / 바이올린 / 비올라 / 성악 / 오보에 / 지휘 / 첼로 / 콘트라바순 / 클라리넷 / 클래식기타 / 타악기 / 트럼본 / 트럼펫 / 팬플룻 / 퍼커션 / 플룻 / 하프',
+      instruments: '금관 / 더블베이스 / 리코더 / 마린바 / 만돌린 / 바순 / 바이올린 / 비올라 / 성악 / 오보에 / 오카리나 / 지휘 / 첼로 / 칼림바 / 콘트라바순 / 클라리넷 / 클래식기타 / 타악기 / 트럼본 / 트럼펫 / 팬플룻 / 퍼커션 / 플룻 / 하프',
       rows: [
         { dur: '40분', m4: '12만원~', m8: '22만원~' },
         { dur: '50분', m4: '14만원~', m8: '26만원~' },
@@ -90,15 +90,140 @@ window.LN = (function () {
     },
   ];
 
+  /* 과목 선택 목록 — 피아노는 클래식피아노 / 실용음악피아노로 분리 */
   const instruments = {
-    피아노: ['반주', '오르간', '피아노'],
-    클래식악기: ['금관', '더블베이스', '리코더', '마린바', '만돌린', '바순', '바이올린', '비올라', '성악', '오보에', '오카리나', '지휘', '첼로', '콘트라바순', '클라리넷', '클래식기타', '타악기', '트럼본', '트럼펫', '팬플룻', '퍼커션', '플룻', '하프'],
+    클래식피아노: ['클래식피아노', '피아노', '반주', '오르간'],
+    실용음악피아노: ['실용음악피아노', '재즈피아노', 'CCM피아노'],
+    클래식악기: ['금관', '더블베이스', '리코더', '마린바', '만돌린', '바순', '바이올린', '비올라', '성악', '오보에', '오카리나', '지휘', '첼로', '칼림바', '콘트라바순', '클라리넷', '클래식기타', '타악기', '트럼본', '트럼펫', '팬플룻', '퍼커션', '플룻', '하프'],
     국악: ['가야금', '거문고', '국악', '단소', '대금', '민요', '사물놀이', '소금', '아쟁', '장구', '태평소', '판소리', '피리', '해금'],
     실용음악: ['드럼', '랩', '뮤지컬', '미디', '베이스기타', '보컬', '색소폰', '실용음악작곡', '아코디언', '우쿨렐레', '일렉기타', '전자바이올린', '컴퓨터음악', '통기타', '하모니카'],
     음악이론: ['시창청음', '작곡', '재즈화성', '전통화성'],
   };
 
   const sidos = ['강원', '경기', '경남', '경북', '광주', '대구', '대전', '부산', '서울', '세종', '울산', '인천', '전남', '전북', '제주', '충남', '충북'];
+
+  /* 선생님 목록의 과목 필터 — 피아노를 클래식/실용으로 나눈 6개 분류 */
+  const teacherSubjects = ['클래식피아노', '실용음악피아노', '클래식악기', '국악', '실용음악', '음악이론'];
+
+  /* 과목(세부 악기) → 과목 분류 */
+  const subjectGroupOf = {};
+  Object.keys(instruments).forEach(function (g) {
+    instruments[g].forEach(function (name) {
+      if (!subjectGroupOf[name]) subjectGroupOf[name] = g;
+    });
+  });
+
+  /* ---------- 지역: 시·도 / 구·군 ----------
+     선생님에게 받는 것은 거주지가 아니라 '방문 레슨 가능 지역'입니다.
+     등록 화면에서는 구·군까지 다중 선택하고, 공개 화면에는 이 지역만 표시합니다. */
+  const pickerSidos = ['서울', '경기', '인천', '부산', '대구', '대전', '광주', '울산', '세종', '강원', '충북', '충남', '전북', '전남', '경북', '경남', '제주'];
+
+  const districts = {
+    서울: ['종로구', '중구', '용산구', '성동구', '광진구', '동대문구', '중랑구', '성북구', '강북구', '도봉구', '노원구', '은평구', '서대문구', '마포구', '양천구', '강서구', '구로구', '금천구', '영등포구', '동작구', '관악구', '서초구', '강남구', '송파구', '강동구'],
+    경기: ['수원시', '성남시', '의정부시', '안양시', '부천시', '광명시', '평택시', '동두천시', '안산시', '고양시', '과천시', '구리시', '남양주시', '오산시', '시흥시', '군포시', '의왕시', '하남시', '용인시', '파주시', '이천시', '안성시', '김포시', '화성시', '광주시', '양주시', '포천시', '여주시', '연천군', '가평군', '양평군'],
+    인천: ['중구', '동구', '미추홀구', '연수구', '남동구', '부평구', '계양구', '서구', '강화군', '옹진군'],
+    부산: ['중구', '서구', '동구', '영도구', '부산진구', '동래구', '남구', '북구', '해운대구', '사하구', '금정구', '강서구', '연제구', '수영구', '사상구', '기장군'],
+    대구: ['중구', '동구', '서구', '남구', '북구', '수성구', '달서구', '달성군', '군위군'],
+    대전: ['동구', '중구', '서구', '유성구', '대덕구'],
+    광주: ['동구', '서구', '남구', '북구', '광산구'],
+    울산: ['중구', '남구', '동구', '북구', '울주군'],
+    세종: ['세종시'],
+    강원: ['춘천시', '원주시', '강릉시', '동해시', '태백시', '속초시', '삼척시', '홍천군', '횡성군', '영월군', '평창군', '정선군', '철원군', '화천군', '양구군', '인제군', '고성군', '양양군'],
+    충북: ['청주시', '충주시', '제천시', '보은군', '옥천군', '영동군', '증평군', '진천군', '괴산군', '음성군', '단양군'],
+    충남: ['천안시', '공주시', '보령시', '아산시', '서산시', '논산시', '계룡시', '당진시', '금산군', '부여군', '서천군', '청양군', '홍성군', '예산군', '태안군'],
+    전북: ['전주시', '군산시', '익산시', '정읍시', '남원시', '김제시', '완주군', '진안군', '무주군', '장수군', '임실군', '순창군', '고창군', '부안군'],
+    전남: ['목포시', '여수시', '순천시', '나주시', '광양시', '담양군', '곡성군', '구례군', '고흥군', '보성군', '화순군', '장흥군', '강진군', '해남군', '영암군', '무안군', '함평군', '영광군', '장성군', '완도군', '진도군', '신안군'],
+    경북: ['포항시', '경주시', '김천시', '안동시', '구미시', '영주시', '영천시', '상주시', '문경시', '경산시', '의성군', '청송군', '영양군', '영덕군', '청도군', '고령군', '성주군', '칠곡군', '예천군', '봉화군', '울진군', '울릉군'],
+    경남: ['창원시', '진주시', '통영시', '사천시', '김해시', '밀양시', '거제시', '양산시', '의령군', '함안군', '창녕군', '고성군', '남해군', '하동군', '산청군', '함양군', '거창군', '합천군'],
+    제주: ['제주시', '서귀포시'],
+  };
+
+  /* 동네 이름 → 구·군 (기존 선생님 소개글의 표현을 구·군으로 읽어내기 위한 표) */
+  const dongAlias = {
+    사당: '동작구', 신촌: '서대문구', 홍대: '마포구', 아현: '마포구', 잠실: '송파구',
+    목동: '양천구', 상계: '노원구', 여의도: '영등포구', 문래: '영등포구', 가산: '금천구',
+    분당: '성남시', 평촌: '안양시', 병점: '화성시', 광교: '수원시', 동탄: '화성시',
+    일산: '고양시', 송도: '연수구', 검단: '서구', 중문: '서귀포시', 범어: '수성구',
+    상무: '서구', 첨단: '광산구', 서면: '부산진구', 광안: '수영구',
+  };
+
+  function districtList(sido) { return districts[sido] || []; }
+
+  /* 한 토큰을 해당 시·도의 구·군 이름으로 해석 (없으면 null) */
+  function matchDistrict(sido, token) {
+    const tok = String(token || '').replace(/(쪽|은|는|이|가|등등|등|부근|근처|까지|부터)$/g, '').trim();
+    if (tok.length < 2) return null;
+    const list = districtList(sido);
+    const base = tok.replace(/(시|구|군|읍|면|동)$/, '');
+    for (let i = 0; i < list.length; i++) {
+      const d = list[i];
+      if (d === tok) return d;
+      if (base.length >= 2 && d.replace(/(시|구|군)$/, '') === base) return d;
+    }
+    const alias = dongAlias[tok] || dongAlias[base];
+    if (alias && list.indexOf(alias) >= 0) return alias;
+    return null;
+  }
+
+  /* 시·도 없이 구·군만 적힌 경우 어느 시·도인지 추정 (여러 곳이면 null) */
+  function inferSido(token) {
+    const hits = pickerSidos.filter(function (s) { return !!matchDistrict(s, token); });
+    return hits.length === 1 ? hits[0] : null;
+  }
+
+  /* 기존 선생님 '레슨가능지역' 문장 → [{sido, gus:[구·군...]}] */
+  function parseAreas(text) {
+    const norm = String(text || '')
+      .replace(/특별자치시|특별자치도|특별시|광역시/g, ' ')
+      .replace(/경기도/g, '경기').replace(/강원도/g, '강원')
+      .replace(/충청북도/g, '충북').replace(/충청남도/g, '충남')
+      .replace(/전라북도/g, '전북').replace(/전라남도/g, '전남')
+      .replace(/경상북도/g, '경북').replace(/경상남도/g, '경남')
+      .replace(/[,/·.()\[\]{}]/g, ' ');
+    const map = {};
+    let current = null;
+    norm.split(/\s+/).forEach(function (tok) {
+      if (!tok) return;
+      let hit = null;
+      for (let i = 0; i < pickerSidos.length; i++) {
+        if (tok.indexOf(pickerSidos[i]) === 0) { hit = pickerSidos[i]; break; }
+      }
+      if (hit) {
+        current = hit;
+        if (!map[current]) map[current] = [];
+        const rest = tok.slice(hit.length).replace(/^(도|시)/, '');
+        if (rest) {
+          const d = matchDistrict(current, rest);
+          if (d && map[current].indexOf(d) < 0) map[current].push(d);
+        }
+        return;
+      }
+      const known = current ? matchDistrict(current, tok) : null;
+      if (known) {
+        if (map[current].indexOf(known) < 0) map[current].push(known);
+        return;
+      }
+      const guessed = inferSido(tok);
+      if (!guessed) return;
+      if (!map[guessed]) map[guessed] = [];
+      const d = matchDistrict(guessed, tok);
+      if (d && map[guessed].indexOf(d) < 0) map[guessed].push(d);
+    });
+    return pickerSidos.filter(function (s) { return map[s]; }).map(function (s) {
+      return { sido: s, gus: map[s].slice() };
+    });
+  }
+
+  /* 개인정보 보호: 이름 마스킹 (최지은 → 최OO, 오향 → 오O) */
+  function maskName(raw) {
+    const s = String(raw || '').replace(/선생님/g, '').trim();
+    if (!s) return 'OO';
+    const tokens = s.split(/[\s,/·]+/).filter(Boolean);
+    const nameTok = tokens.filter(function (t) { return !/피아노|레슨|음악|전공|클래식|실용|선생/.test(t); })[0] || tokens[0] || 'OO';
+    const chars = Array.from(nameTok);
+    if (chars.length <= 1) return nameTok + 'O';
+    return chars[0] + (chars.length >= 3 ? 'OO' : 'O');
+  }
 
   /* 새로 들어온 레슨 — 기존 게시판 1~4페이지 실제 목록 */
   const lessonRows = [
@@ -276,11 +401,41 @@ window.LN = (function () {
     [1861, '피아노', '대구 수성구, 남구,중구', '박진아', '2022-04-12'],
   ];
 
+  /* ------------------------------------------------------------------
+     시연용 예시 프로필 (실제 등록 선생님이 아닙니다)
+     피아노 세분화(클래식피아노 / 실용음악피아노)와 리코더·칼림바·오카리나
+     과목 확인용으로 넣은 예시이며, 화면 검토 후 이 블록만 지우면 됩니다.
+     ------------------------------------------------------------------ */
+  const teacherRowsDemoM = [
+    [301, '실용음악피아노', '인천 연수구, 남동구', '임재성', '2021-03-20'],
+    [300, '오카리나', '서울 강서구, 양천구', '권도현', '2021-03-15'],
+  ];
+
+  const teacherRowsDemoF = [
+    [1888, '칼림바', '서울 송파구, 강남구', '박다인', '2025-11-18'],
+    [1887, '리코더', '경기 성남시 분당구', '윤소라', '2025-11-10'],
+    [1886, '실용음악피아노', '서울 마포구, 서대문구', '정하윤', '2025-11-02'],
+  ];
+
   function toTeacher(r, gender) {
-    return { id: r[0], subject: r[1], area: r[2], name: r[3], date: r[4], gender: gender };
+    const subject = r[1] === '피아노' ? '클래식피아노' : r[1]; /* 기존 '피아노' 등록은 클래식피아노로 기본 분류 */
+    const group = subjectGroupOf[subject] || subject;
+    const tags = [subject];
+    const areaText = String(r[2] || '');
+    Object.keys(subjectGroupOf).sort(function (a, b) { return b.length - a.length; }).forEach(function (name) {
+      if (name.length >= 2 && areaText.indexOf(name) >= 0 && tags.indexOf(name) < 0) tags.push(name);
+    });
+    return {
+      id: r[0], subject: subject, subjectGroup: group, instruments: tags,
+      area: r[2], areaGroups: parseAreas(r[2]), name: r[3], date: r[4], gender: gender,
+    };
   }
-  const teachers = teacherRowsM.map(function (r) { return toTeacher(r, 'M'); })
-    .concat(teacherRowsF.map(function (r) { return toTeacher(r, 'F'); }));
+  const teachers = teacherRowsM.slice(0, 4).map(function (r) { return toTeacher(r, 'M'); })
+    .concat(teacherRowsDemoM.map(function (r) { return toTeacher(r, 'M'); }))
+    .concat(teacherRowsM.slice(4).map(function (r) { return toTeacher(r, 'M'); }))
+    .concat(teacherRowsF.slice(0, 4).map(function (r) { return toTeacher(r, 'F'); }))
+    .concat(teacherRowsDemoF.map(function (r) { return toTeacher(r, 'F'); }))
+    .concat(teacherRowsF.slice(4).map(function (r) { return toTeacher(r, 'F'); }));
 
   /* 시안용: '전공 인증' 배지 예시 표시(실제 인증 데이터가 아닌 화면 시연용) */
   const verifiedSample = [1884, 1883, 1879, 1873, 1867, 299, 295, 288];
@@ -424,6 +579,9 @@ window.LN = (function () {
   return {
     company: company, stats: stats, subjectGroups: subjectGroups, fees: fees,
     instruments: instruments, sidos: sidos, lessons: lessons, teachers: teachers,
+    teacherSubjects: teacherSubjects, subjectGroupOf: subjectGroupOf,
+    pickerSidos: pickerSidos, districts: districts,
+    maskName: maskName, parseAreas: parseAreas, districtList: districtList,
     notices: notices, promises: promises, processSteps: processSteps,
     teacherSettlement: teacherSettlement, faqs: faqs, sitemap: sitemap,
     reviews: reviews, qna: qna, governor: governor,
