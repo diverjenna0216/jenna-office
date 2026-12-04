@@ -171,7 +171,10 @@
       );
     }).join('');
 
-    const auth = S.user
+    const isAdminPage = currentPath() === '#/admin';
+    const auth = isAdminPage
+      ? ''
+      : S.user
       ? '<div class="user-chip"><span class="avatar">' + esc((S.user.name || '나').slice(0, 1)) + '</span><span>' + esc(S.user.name) + '님</span></div>' +
         '<button class="text-btn" data-action="logout">로그아웃</button>'
       : '<button class="text-btn" data-action="open-login">로그인</button>' +
@@ -235,7 +238,7 @@
           '<span>사업자등록번호 <b>' + esc(c.bizNo) + '</b></span><span>카카오톡 아이디 <b>' + esc(c.kakaoId) + '</b></span>' +
           '<span>이메일 <b>' + esc(c.email) + '</b></span></div>' +
           '<div class="biz" style="margin-top:6px"><span>상담시간 <b>' + esc(c.hours) + '</b> (' + esc(c.hoursNote) + ')</span></div>' +
-          '<div style="margin-top:10px;color:#7c7099">© ' + new Date().getFullYear() + ' 레슨나라. 리뉴얼 프로토타입.</div>' +
+          '<div class="footer-legal">© ' + new Date().getFullYear() + ' 레슨나라. 리뉴얼 프로토타입. <a class="footer-admin-link" href="#/admin">관리자</a></div>' +
         '</div>' +
       '</div></footer>';
   }
@@ -2585,6 +2588,7 @@
     if (path === '#/instruments') return pageInstruments();
     if (path === '#/musicchef') return pageMusicchef();
     if (path === '#/sitemap') return pageSitemap();
+    if (path === '#/admin') return (window.LNAdmin && window.LNAdmin.page) ? window.LNAdmin.page() : pageNotFound();
     return pageNotFound();
   }
 
