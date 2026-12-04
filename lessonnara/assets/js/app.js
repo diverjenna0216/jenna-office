@@ -1280,6 +1280,9 @@
     } else if (step === 'done') {
       s1 = '<li class="done"><span class="n">' + ICON.check + '</span><span>간편 기본 등록<span class="tag">완료</span></span></li>';
       s2 = '<li class="done"><span class="n">' + ICON.check + '</span><span>전공 인증 배지<span class="tag">신청 완료</span></span></li>';
+    } else if (step === 'skipped') {
+      s1 = '<li class="done"><span class="n">' + ICON.check + '</span><span>간편 기본 등록<span class="tag">완료</span></span></li>';
+      s2 = '<li><span class="n">2</span><span>전공 인증 배지<span class="tag">나중에 신청 가능</span></span></li>';
     } else {
       s1 = '<li class="active"><span class="n">1</span><span>간편 기본 등록<span class="tag">필수 · 1분</span></span></li>';
       s2 = '<li><span class="n">2</span><span>전공 인증 배지<span class="tag">선택</span></span></li>';
@@ -1463,7 +1466,7 @@
     const wrap = document.getElementById('register-wrap');
     if (!wrap) return;
     const pending = state === 'pending';
-    wrap.innerHTML = regBanner('done') +
+    wrap.innerHTML = regBanner(pending ? 'done' : 'skipped') +
       '<div class="success-card">' +
         '<div class="success-icon">' + ICON.checkCircle + '</div>' +
         '<h2>' + (pending ? '전공 인증 신청까지 접수되었습니다' : '선생님 등록을 마쳤습니다') + '</h2>' +
