@@ -147,6 +147,9 @@ window.LNAdmin = (function () {
     });
     if (!res.ok) {
       const d = await res.json().catch(() => null);
+      const code = (d && d.error_code) || '';
+      if (code === 'same_password') throw new Error('이전과 다른 새 비밀번호를 입력해 주세요.');
+      if (code === 'weak_password') throw new Error('더 강한 비밀번호를 사용해 주세요. (8자 이상, 영문·숫자 조합 권장)');
       throw new Error((d && (d.msg || d.message)) || '비밀번호를 바꾸지 못했습니다. (HTTP ' + res.status + ')');
     }
   }
