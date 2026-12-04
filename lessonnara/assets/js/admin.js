@@ -34,11 +34,14 @@ window.LNAdmin = (function () {
   function clearSession() { try { localStorage.removeItem(KEY); } catch (e) { /* ignore */ } }
   let session = readSession();
 
+  const blankLesson = () => ({ q: '', status: '', sex: '', subject: '', kind: '', sido: '', sigungu: '', page: 1, all: null, rows: [], total: 0, open: null, comments: null, loading: false });
+  const blankTeacher = (all) => ({ q: '', verified: '', sex: '', subject: '', kind: '', sido: '', sigungu: '', dong: '', includeBroad: false, career: '', edu: '', target: '', page: 1, all: all || null, rows: [], total: 0, open: null, loading: false });
+
   const state = {
     tab: 'lessons',
     counts: null,
-    lesson: { q: '', status: '', page: 1, rows: [], total: 0, open: null, comments: null, loading: false },
-    teacher: { q: '', verified: '', page: 1, rows: [], total: 0, open: null, loading: false },
+    lesson: blankLesson(),
+    teacher: blankTeacher(),
     member: { q: '', page: 1, rows: [], total: 0, open: null, loading: false },
     pwd: false,
     error: '',
@@ -89,6 +92,27 @@ window.LNAdmin = (function () {
     const cr = res.headers.get('content-range') || '';
     const m = cr.match(/\/(\d+|\*)$/);
     return { rows: rows, total: (m && m[1] !== '*') ? parseInt(m[1], 10) : rows.length };
+  }
+  async function apiGetAll(table, params) {
+    const step = 1000;
+    const out = [];
+    let from = 0;
+    for (let guard = 0; guard < 12; guard++) {
+      const res = await authFetch('/rest/v1/' + table + '?' + params.concat(['limit=' + step, 'offset=' + from]).join('&'), { headers: { Prefer: 'count=exact' } });
+      if (!res.ok) {
+        if (res.status === 401) sessionExpired();
+        throw new Error('조회 실패 (HTTP ' + res.status + ')');
+      }
+      const rows = await res.json();
+      out.push.apply(out, rows);
+      const cr = res.headers.get('content-range') || '';
+      const m = cr.match(/\/(\d+|\*)$/);
+      const total = (m && m[1] !== '*') ? parseInt(m[1], 10) : null;
+      if (!rows.length || rows.length < step) break;
+      if (total != null && out.length >= total) break;
+      from += step;
+    }
+    return out;
   }
   async function apiPatch(table, filter, body) {
     const res = await authFetch('/rest/v1/' + table + '?' + filter, {
@@ -179,37 +203,156 @@ window.LNAdmin = (function () {
     return 'or=(' + enc(items.join(',')) + ')';
   }
 
-  function lessonParams() {
-    const s = state.lesson;
-    const p = ['select=bd_idx,bd_writer,bd_cell,bd_kakao_id,bd_email,bd_addr_1,bd_addr_2,bd_post_1,bd_subject_1,bd_subject_kind_1,bd_subject_2,bd_subject_kind_2,bd_etc,bd_etc_data,bd_reg_date,bd_hope_day,bd_lesson_cnt,bd_lesson_min,bd_scholarship,bd_hope_place,bd_lesson_form,bd_content,bd_sex,bd_birth_year,bd_study_level,bd_contact_time,bd_purpose'];
-    const q = searchGroup(['bd_writer', 'bd_cell', 'bd_cell_digits', 'bd_kakao_id', 'bd_addr_1', 'bd_addr_2', 'bd_etc_data', 'bd_subject'], s.q);
-    if (q) p.push(q);
-    if (s.status === '대기') p.push('or=(' + enc('bd_etc.is.null,bd_etc.eq.대기') + ')');
-    else if (s.status) p.push('bd_etc=eq.' + enc(s.status));
-    p.push('order=bd_reg_date.desc.nullslast,bd_idx.desc');
-    return p;
+  /* ---------- 선생님·레슨 조건 필터 (전체 행을 한 번 받아 정확히 대조) ---------- */
+  const TEACHER_LIST_SELECT = 'm_user_no,m_name,m_sex,m_cell_1,m_cell_2,m_cell_3,m_cell_digits,m_kakao_id,m_email,m_addr_1,m_addr_2,m_post_1,m_visit_date,m_subject_1,m_subject_kind_1,m_subject_2,m_subject_kind_2,m_instrument_name,m_career,m_teacher_type,m_school_1,m_major_1,m_graduation_1,m_introduction,m_etc,m_verified,m_lesson_student,m_lesson_style,m_hope_place,m_sido_1,m_sigungu_1,m_sigungu_2,m_sigungu_3,m_lesson_addr,m_lesson_yn';
+  const LESSON_LIST_SELECT = 'bd_idx,bd_writer,bd_cell,bd_cell_digits,bd_kakao_id,bd_email,bd_addr_1,bd_addr_2,bd_post_1,bd_subject_1,bd_subject_kind_1,bd_subject_2,bd_subject_kind_2,bd_etc,bd_etc_data,bd_reg_date,bd_hope_day,bd_lesson_cnt,bd_lesson_min,bd_scholarship,bd_hope_place,bd_lesson_form,bd_sex';
+
+  const SIDO = [
+    { key: '서울', aliases: ['서울'] }, { key: '부산', aliases: ['부산'] }, { key: '대구', aliases: ['대구'] },
+    { key: '인천', aliases: ['인천'] }, { key: '광주', aliases: ['광주광역시'] }, { key: '대전', aliases: ['대전'] },
+    { key: '울산', aliases: ['울산'] }, { key: '세종', aliases: ['세종'] }, { key: '경기', aliases: ['경기'] },
+    { key: '강원', aliases: ['강원'] }, { key: '충북', aliases: ['충북', '충청북'] }, { key: '충남', aliases: ['충남', '충청남'] },
+    { key: '전북', aliases: ['전북', '전라북'] }, { key: '전남', aliases: ['전남', '전라남'] }, { key: '경북', aliases: ['경북', '경상북'] },
+    { key: '경남', aliases: ['경남', '경상남'] }, { key: '제주', aliases: ['제주'] },
+  ];
+  const BROAD_RE = /전지역|전체|전국|협의|무관|상관\s*없|어디든|어디나|전부/;
+  const GENERIC_BROAD_RE = /지역\s*협의|협의\s*가능|전국|어디든|어디나|상관\s*없|지역\s*무관/;
+  const nz = (v) => String(v == null ? '' : v).toLowerCase().replace(/[\s·.\-_,/()\[\]]/g, '');
+
+  function sidoDef(key) {
+    for (let i = 0; i < SIDO.length; i++) if (SIDO[i].key === key) return SIDO[i];
+    return { key: key, aliases: [key] };
+  }
+  function sidoTextHit(text, key) {
+    const raw = String(text || '');
+    if (key === '광주') return /광주(?!\s*시)/.test(raw);
+    return sidoDef(key).aliases.some((a) => raw.indexOf(a) >= 0);
+  }
+  function residentSido(x, key) {
+    const row = nz(x.m_sido_1);
+    if (!row) return false;
+    if (row === nz(key)) return true;
+    return key !== '광주' && row.indexOf(nz(key)) === 0;
+  }
+  function teacherAreaText(x) {
+    return [x.m_sido_1, x.m_sigungu_1, x.m_sigungu_2, x.m_sigungu_3, x.m_addr_1, x.m_addr_2, x.m_lesson_addr, x.m_introduction, x.m_etc]
+      .map((v) => (v == null ? '' : String(v).trim())).filter(Boolean).join(' | ');
+  }
+  function prepareTeacher(x) {
+    x._areaRaw = teacherAreaText(x);
+    x._areaNorm = nz(x._areaRaw);
+    x._qNorm = nz([x.m_name, x.m_user_id, x.m_kakao_id, x.m_email, x.m_cell_digits, x.m_addr_1, x.m_addr_2, x.m_sido_1, x.m_sigungu_1, x.m_instrument_name, x.m_major_1, x.m_school_1, teacherSubject(x)].filter(Boolean).join(' '));
+    return x;
+  }
+  function prepareLesson(x) {
+    x._areaRaw = [x.bd_addr_1, x.bd_addr_2].filter(Boolean).join(' | ');
+    x._areaNorm = nz(x._areaRaw);
+    x._qNorm = nz([x.bd_writer, x.bd_cell, x.bd_cell_digits, x.bd_kakao_id, x.bd_email, x.bd_addr_1, x.bd_addr_2, x.bd_etc_data, lessonSubject(x)].filter(Boolean).join(' '));
+    return x;
   }
 
-  function teacherParams() {
+  function sidoHit(x, key) { return residentSido(x, key) || sidoTextHit(x._areaRaw, key); }
+  function sigunguHit(x, val) {
+    if (!val) return true;
+    const parts = [nz(val)];
+    const toks = String(val).split(/\s+/);
+    if (toks.length > 1) parts.push(nz(toks[toks.length - 1]));
+    const hay = x._areaNorm || '';
+    return parts.some((p) => p && hay.indexOf(p) >= 0);
+  }
+  function dongHit(x, kw) {
+    const n = nz(kw);
+    return !n || (x._areaNorm || '').indexOf(n) >= 0;
+  }
+  function regionHitTeacher(x) {
     const s = state.teacher;
-    const p = ['select=m_user_no,m_name,m_sex,m_cell_1,m_cell_2,m_cell_3,m_cell_digits,m_kakao_id,m_email,m_addr_1,m_addr_2,m_post_1,m_visit_date,m_subject_1,m_subject_kind_1,m_subject_2,m_subject_kind_2,m_instrument_name,m_career,m_teacher_type,m_school_1,m_major_1,m_graduation_1,m_introduction,m_etc,m_verified,m_lesson_student,m_lesson_style,m_hope_place,m_sido_1,m_sigungu_1,m_lesson_yn'];
-    p.push('m_lesson_yn=eq.1');
-    const q = clean(s.q);
-    if (q) {
-      const items = ['m_name', 'm_kakao_id', 'm_sido_1', 'm_sigungu_1', 'm_addr_1', 'm_instrument_name', 'm_major_1'].map((col) => col + '.ilike.*' + q + '*');
-      const digits = q.replace(/[^0-9]/g, '');
-      if (digits.length >= 3) items.push('m_cell_digits.ilike.*' + digits + '*');
-      const codes = API.codesFor(q);
-      if (codes) {
-        items.push('and(m_subject_1.eq.' + codes.s + ',m_subject_kind_1.eq.' + codes.k + ')');
-        items.push('and(m_subject_2.eq.' + codes.s + ',m_subject_kind_2.eq.' + codes.k + ')');
+    if (!s.sido && !s.sigungu && !s.dong) return true;
+    const sidoOk = !s.sido || sidoHit(x, s.sido);
+    const broad = !!s.includeBroad && BROAD_RE.test(x._areaRaw || '');
+    const generic = broad && GENERIC_BROAD_RE.test(x._areaRaw || '');
+    if (!sidoOk && !generic) return false;
+    if (!s.sigungu && !s.dong) return sidoOk || generic;
+    const precise = sidoOk && (!s.sigungu || sigunguHit(x, s.sigungu)) && (!s.dong || dongHit(x, s.dong));
+    return precise || broad;
+  }
+  function codeKindHit(x, val, fromLesson) {
+    if (!val) return true;
+    const bits = String(val).split(':');
+    const s = Number(bits[0]);
+    const k = Number(bits[1]);
+    const s1 = Number(fromLesson ? x.bd_subject_1 : x.m_subject_1);
+    const k1 = Number(fromLesson ? x.bd_subject_kind_1 : x.m_subject_kind_1);
+    const s2 = Number(fromLesson ? x.bd_subject_2 : x.m_subject_2);
+    const k2 = Number(fromLesson ? x.bd_subject_kind_2 : x.m_subject_kind_2);
+    if ((s1 === s && k1 === k) || (s2 === s && k2 === k)) return true;
+    const lbl = API.kindLabel(s, k);
+    if (!lbl) return false;
+    const names = API.parseNames(x.bd_etc_data);
+    const text = fromLesson
+      ? [names.subject_name1, names.subject_name2].filter(Boolean).join(' ')
+      : [x.m_instrument_name, /^(리코더|오카리나|칼림바)$/.test(lbl) ? [x.m_major_1, x.m_introduction, x.m_etc].filter(Boolean).join(' ') : ''].filter(Boolean).join(' ');
+    return nz(text).indexOf(nz(lbl)) >= 0;
+  }
+  function eduHit(x, v) {
+    const t = Number(x.m_teacher_type || 0);
+    if (v === 'college') return t >= 2 && t <= 4;
+    if (v === 'grad') return t === 3 || t === 4;
+    return true;
+  }
+  function targetHit(x, v) {
+    const st = String(x.m_lesson_student || '');
+    const style = String(x.m_lesson_style || '');
+    if (v === 'kid') return /유아|초/.test(st);
+    if (v === 'teen') return /중|고/.test(st);
+    if (v === 'adult') return /성인/.test(st);
+    if (v === 'exam') return /입시|유학/.test(style);
+    return true;
+  }
+  function teacherMatches(x) {
+    const s = state.teacher;
+    if (s.sex && Number(x.m_sex) !== Number(s.sex)) return false;
+    if (s.subject && !(Number(x.m_subject_1) === Number(s.subject) || Number(x.m_subject_2) === Number(s.subject))) return false;
+    if (s.kind && !codeKindHit(x, s.kind, false)) return false;
+    if (s.verified === 'y' && x.m_verified !== true) return false;
+    if (s.verified === 'n' && x.m_verified === true) return false;
+    if (s.career && Number(x.m_career || 0) < Number(s.career)) return false;
+    if (s.edu && !eduHit(x, s.edu)) return false;
+    if (s.target && !targetHit(x, s.target)) return false;
+    if (s.q) {
+      const n = nz(s.q);
+      if ((x._qNorm || '').indexOf(n) < 0) {
+        const c = API.codesFor(clean(s.q));
+        const hit = c && ((Number(x.m_subject_1) === c.s && Number(x.m_subject_kind_1) === c.k) || (Number(x.m_subject_2) === c.s && Number(x.m_subject_kind_2) === c.k));
+        if (!hit) return false;
       }
-      p.push('or=(' + enc(items.join(',')) + ')');
     }
-    if (s.verified === 'y') p.push('m_verified=is.true');
-    if (s.verified === 'n') p.push('m_verified=is.false');
-    p.push('order=m_visit_date.desc.nullslast,m_user_no.desc');
-    return p;
+    return regionHitTeacher(x);
+  }
+  function lessonSigungu(x) {
+    const toks = String(x.bd_addr_1 || '').trim().split(/\s+/);
+    for (let i = 0; i < toks.length; i++) {
+      if (/(시|군|구)$/.test(toks[i]) && toks[i].length <= 8) return toks[i];
+    }
+    return '';
+  }
+  function lessonMatches(x) {
+    const s = state.lesson;
+    if (s.status && statusOf(x) !== (s.status === '대기' ? '대기' : s.status)) return false;
+    if (s.sex && Number(x.bd_sex) !== Number(s.sex)) return false;
+    if (s.subject && !(Number(x.bd_subject_1) === Number(s.subject) || Number(x.bd_subject_2) === Number(s.subject))) return false;
+    if (s.kind && !codeKindHit(x, s.kind, true)) return false;
+    if (s.q && (x._qNorm || '').indexOf(nz(s.q)) < 0) return false;
+    if (s.sido && !sidoTextHit(x._areaRaw, s.sido)) return false;
+    if (s.sigungu && (x._areaNorm || '').indexOf(nz(s.sigungu)) < 0) return false;
+    return true;
+  }
+  function teacherFilterActive() {
+    const s = state.teacher;
+    return !!(s.q || s.verified || s.sex || s.subject || s.kind || s.sido || s.sigungu || s.dong || s.career || s.edu || s.target);
+  }
+  function lessonFilterActive() {
+    const s = state.lesson;
+    return !!(s.q || s.status || s.sex || s.subject || s.kind || s.sido || s.sigungu);
   }
 
   function memberParams() {
@@ -377,14 +520,81 @@ window.LNAdmin = (function () {
     '</div>';
   }
 
+  function optionHtml(value, label, selected) {
+    return '<option value="' + esc(value) + '"' + (String(value) === String(selected) ? ' selected' : '') + '>' + esc(label) + '</option>';
+  }
+  function selectHtml(id, options, value, cls, disabled) {
+    return '<select class="input ' + (cls || '') + '" id="' + id + '"' + (disabled ? ' disabled' : '') + '>' +
+      options.map((o) => optionHtml(o[0], o[1], value)).join('') + '</select>';
+  }
+  function kindOptionsInner(subject, value) {
+    let html = optionHtml('', '악기 전체', value);
+    const groups = subject ? [Number(subject)] : [1, 2, 3, 4, 5];
+    groups.forEach((s) => {
+      html += '<optgroup label="' + esc(API.SUBJECT[s] || '') + '">';
+      Object.keys(API.KIND[s]).forEach((k) => {
+        const code = s + ':' + k;
+        let label = API.KIND[s][k];
+        if (s === 1 && Number(k) === 3) label = '피아노(클래식)';
+        html += optionHtml(code, label, value);
+      });
+      html += '</optgroup>';
+    });
+    return html;
+  }
+  function kindSelectHtml(id, subject, value) {
+    return '<select class="input adm-finput" id="' + id + '">' + kindOptionsInner(subject, value) + '</select>';
+  }
+  function sigunguValues(kind) {
+    const s = state[kind];
+    const seen = {};
+    const out = [];
+    if (!s.sido) return out;
+    (s.all || []).forEach((x) => {
+      let v = '';
+      if (kind === 'teacher') { if (residentSido(x, s.sido)) v = String(x.m_sigungu_1 || '').trim(); }
+      else if (sidoTextHit(x._areaRaw, s.sido)) v = lessonSigungu(x);
+      if (v && v.length <= 20 && !seen[v]) { seen[v] = 1; out.push(v); }
+    });
+    out.sort((a, b) => a.localeCompare(b, 'ko'));
+    return out;
+  }
+  function sigunguOptionsInner(kind) {
+    const s = state[kind];
+    if (!s.sido) return optionHtml('', '시·도 먼저 선택', '');
+    let html = optionHtml('', '구·군 전체', s.sigungu);
+    sigunguValues(kind).forEach((v) => { html += optionHtml(v, v, s.sigungu); });
+    return html;
+  }
+  function sigunguSelectHtml(id, kind) {
+    const disabled = !state[kind].sido;
+    return '<select' + (disabled ? ' disabled' : '') + ' class="input adm-finput" id="' + id + '">' + sigunguOptionsInner(kind) + '</select>';
+  }
+  function fcell(label, inner) {
+    return '<label class="adm-f"><span>' + esc(label) + '</span>' + inner + '</label>';
+  }
+  function statusOptions(value) {
+    return [['', '상태 전체']].concat(STATUS.map((st) => [st, st])).map((o) => optionHtml(o[0], o[1], value)).join('');
+  }
+
   function lessonsPanel() {
     const s = state.lesson;
-    const sel = '<select class="input adm-select" id="adm-lesson-status" aria-label="진행 상태 필터">' +
-      '<option value="">상태 전체</option>' +
-      STATUS.map((st) => '<option value="' + esc(st) + '"' + (s.status === st ? ' selected' : '') + '>' + esc(st) + '</option>').join('') +
-      '</select>';
-    return toolbar('adm-lesson', s.q, { placeholder: '이름·연락처·지역·악기 검색', select: sel, dirty: !!s.status }) +
-      '<p class="adm-note">신청 <b id="adm-lesson-total">–</b>건 · 최신 신청 순</p>' +
+    return '<div class="adm-filter-card">' +
+      '<div class="adm-toolbar">' +
+        '<div class="field-inline grow adm-search"><input class="input" id="adm-lesson-q" type="search" value="' + esc(s.q) + '" placeholder="이름·연락처·지역·악기 검색" aria-label="레슨 신청 검색" /></div>' +
+        '<select class="input adm-select" id="adm-lesson-status" aria-label="진행 상태 필터">' + statusOptions(s.status) + '</select>' +
+        '<button class="btn btn-primary btn-sm" type="button" data-admin-action="adm-lesson-search">검색</button>' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="adm-lesson-reset">필터 초기화</button>' +
+      '</div>' +
+      '<div class="adm-fgrid adm-fgrid-5">' +
+        fcell('성별', selectHtml('adm-l-sex', [['', '전체'], ['2', '여자'], ['1', '남자']], s.sex, 'adm-finput')) +
+        fcell('과목', selectHtml('adm-l-subject', [['', '전체 과목'], ['1', '피아노'], ['2', '클래식악기'], ['3', '국악'], ['4', '실용음악'], ['5', '음악이론']], s.subject, 'adm-finput')) +
+        fcell('세부 악기', kindSelectHtml('adm-l-kind', s.subject, s.kind)) +
+        fcell('시·도', selectHtml('adm-l-sido', [['', '전체']].concat(SIDO.map((d) => [d.key, d.key])), s.sido, 'adm-finput')) +
+        fcell('구·군', sigunguSelectHtml('adm-l-sigungu', 'lesson')) +
+      '</div>' +
+    '</div>' +
+      '<p class="adm-note">조건에 맞는 레슨 신청 <b id="adm-lesson-total">–</b>건 <span id="adm-lesson-scope" class="adm-dim"></span></p>' +
       '<div class="adm-list" id="adm-lesson-list"><div class="list-loading">불러오는 중…</div></div>' +
       '<div class="adm-pager" id="adm-lesson-pager"></div>' +
       '<div id="adm-lesson-detail"></div>';
@@ -392,13 +602,30 @@ window.LNAdmin = (function () {
 
   function teachersPanel() {
     const s = state.teacher;
-    const sel = '<select class="input adm-select" id="adm-teacher-verified" aria-label="전공 인증 필터">' +
-      '<option value="">인증 전체</option>' +
-      '<option value="y"' + (s.verified === 'y' ? ' selected' : '') + '>전공 인증</option>' +
-      '<option value="n"' + (s.verified === 'n' ? ' selected' : '') + '>미인증</option>' +
-      '</select>';
-    return toolbar('adm-teacher', s.q, { placeholder: '실명·연락처·카톡·과목·지역 검색', select: sel, dirty: !!s.verified }) +
-      '<p class="adm-note">공개 프로필 선생님 <b id="adm-teacher-total">–</b>명 · 최근 등록 순</p>' +
+    return '<div class="adm-filter-card">' +
+      '<div class="adm-toolbar">' +
+        '<div class="field-inline grow adm-search"><input class="input" id="adm-teacher-q" type="search" value="' + esc(s.q) + '" placeholder="실명·연락처·카톡·과목·지역 검색" aria-label="선생님 검색" /></div>' +
+        '<button class="btn btn-primary btn-sm" type="button" data-admin-action="adm-teacher-search">검색</button>' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="adm-teacher-reset">필터 초기화</button>' +
+      '</div>' +
+      '<div class="adm-fgrid">' +
+        fcell('성별', selectHtml('adm-t-sex', [['', '전체'], ['2', '여자'], ['1', '남자']], s.sex, 'adm-finput')) +
+        fcell('과목', selectHtml('adm-t-subject', [['', '전체 과목'], ['1', '피아노'], ['2', '클래식악기'], ['3', '국악'], ['4', '실용음악'], ['5', '음악이론']], s.subject, 'adm-finput')) +
+        fcell('세부 악기', kindSelectHtml('adm-t-kind', s.subject, s.kind)) +
+        fcell('시·도', selectHtml('adm-t-sido', [['', '전체']].concat(SIDO.map((d) => [d.key, d.key])), s.sido, 'adm-finput')) +
+        fcell('구·군', sigunguSelectHtml('adm-t-sigungu', 'teacher')) +
+        fcell('동·지역명', '<input class="input adm-finput" id="adm-t-dong" type="search" value="' + esc(s.dong) + '" placeholder="예: 송도, 판교, 잠실" aria-label="동·지역명" />') +
+        fcell('전공 인증', selectHtml('adm-t-verified', [['', '전체'], ['y', '인증'], ['n', '미인증']], s.verified, 'adm-finput')) +
+        fcell('경력', selectHtml('adm-t-career', [['', '전체'], ['3', '3년 이상'], ['5', '5년 이상']], s.career, 'adm-finput')) +
+        fcell('학력·구분', selectHtml('adm-t-edu', [['', '전체'], ['college', '대졸 이상'], ['grad', '대학원']], s.edu, 'adm-finput')) +
+        fcell('레슨 대상', selectHtml('adm-t-target', [['', '전체'], ['kid', '유아·초등'], ['teen', '중·고등'], ['adult', '성인·취미'], ['exam', '입시·전공']], s.target, 'adm-finput')) +
+      '</div>' +
+      '<div class="adm-frow">' +
+        '<label class="adm-check"><input type="checkbox" id="adm-t-broad"' + (s.includeBroad ? ' checked' : '') + ' /> <span>‘전체/협의’ 선생님도 포함</span></label>' +
+        '<span class="adm-fhint">끄면 선택한 구·동이 명시된 선생님만, 켜면 ‘인천 전체’·‘지역 협의’ 선생님까지 함께 봅니다.</span>' +
+      '</div>' +
+    '</div>' +
+      '<p class="adm-note">조건에 맞는 선생님 <b id="adm-teacher-total">–</b>명 <span id="adm-teacher-scope" class="adm-dim"></span></p>' +
       '<div class="adm-list" id="adm-teacher-list"><div class="list-loading">불러오는 중…</div></div>' +
       '<div class="adm-pager" id="adm-teacher-pager"></div>' +
       '<div id="adm-teacher-detail"></div>';
@@ -414,21 +641,30 @@ window.LNAdmin = (function () {
   }
 
   /* ---------- lessons ---------- */
-  async function loadLessons() {
+  async function loadLessons(force) {
     const s = state.lesson;
     const list = document.getElementById('adm-lesson-list');
     if (!list) return;
-    s.loading = true;
+    if (s.all && !force) { applyLessonFilters(); return; }
     list.innerHTML = '<div class="list-loading">불러오는 중…</div>';
     try {
-      const params = lessonParams();
-      params.push('limit=' + PAGE, 'offset=' + ((s.page - 1) * PAGE));
-      const res = await apiGet('t_bbs_type_formail', params);
-      s.rows = res.rows; s.total = res.total;
-      paintLessons();
+      const rows = await apiGetAll('t_bbs_type_formail', ['select=' + LESSON_LIST_SELECT, 'order=bd_reg_date.desc.nullslast,bd_idx.desc']);
+      s.all = rows.map(prepareLesson);
+      applyLessonFilters();
     } catch (err) {
       list.innerHTML = '<div class="adm-empty">' + esc(err.message || '목록을 불러오지 못했습니다.') + '</div>';
-    } finally { s.loading = false; }
+    }
+  }
+
+  function applyLessonFilters(resetPage) {
+    const s = state.lesson;
+    if (resetPage) s.page = 1;
+    const rows = (s.all || []).filter(lessonMatches);
+    s.total = rows.length;
+    const pages = Math.max(1, Math.ceil(rows.length / PAGE));
+    if (s.page > pages) s.page = pages;
+    s.rows = rows.slice((s.page - 1) * PAGE, s.page * PAGE);
+    paintLessons();
   }
 
   function paintLessons() {
@@ -437,6 +673,8 @@ window.LNAdmin = (function () {
     if (!list) return;
     const totalEl = document.getElementById('adm-lesson-total');
     if (totalEl) totalEl.textContent = num(s.total);
+    const scope = document.getElementById('adm-lesson-scope');
+    if (scope) scope.textContent = lessonFilterActive() ? '· 전체 ' + num((s.all || []).length) + '건 중' : '· 최신 신청 순';
     if (!s.rows.length) {
       list.innerHTML = '<div class="adm-empty">조건에 맞는 레슨 신청이 없습니다.</div>';
     } else {
@@ -528,21 +766,31 @@ window.LNAdmin = (function () {
   }
 
   /* ---------- teachers ---------- */
-  async function loadTeachers() {
+  async function loadTeachers(force) {
     const s = state.teacher;
     const list = document.getElementById('adm-teacher-list');
     if (!list) return;
+    if (s.all && !force) { applyTeacherFilters(); return; }
     s.loading = true;
-    list.innerHTML = '<div class="list-loading">불러오는 중…</div>';
+    list.innerHTML = '<div class="list-loading">선생님 목록을 불러오는 중…</div>';
     try {
-      const params = teacherParams();
-      params.push('limit=' + PAGE, 'offset=' + ((s.page - 1) * PAGE));
-      const res = await apiGet('t_member', params);
-      s.rows = res.rows; s.total = res.total;
-      paintTeachers();
+      const rows = await apiGetAll('t_member', ['select=' + TEACHER_LIST_SELECT, 'm_lesson_yn=eq.1', 'order=m_visit_date.desc.nullslast,m_user_no.desc']);
+      s.all = rows.map(prepareTeacher);
+      applyTeacherFilters();
     } catch (err) {
       list.innerHTML = '<div class="adm-empty">' + esc(err.message || '목록을 불러오지 못했습니다.') + '</div>';
     } finally { s.loading = false; }
+  }
+
+  function applyTeacherFilters(resetPage) {
+    const s = state.teacher;
+    if (resetPage) s.page = 1;
+    const rows = (s.all || []).filter(teacherMatches);
+    s.total = rows.length;
+    const pages = Math.max(1, Math.ceil(rows.length / PAGE));
+    if (s.page > pages) s.page = pages;
+    s.rows = rows.slice((s.page - 1) * PAGE, s.page * PAGE);
+    paintTeachers();
   }
 
   function paintTeachers() {
@@ -551,18 +799,21 @@ window.LNAdmin = (function () {
     if (!list) return;
     const totalEl = document.getElementById('adm-teacher-total');
     if (totalEl) totalEl.textContent = num(s.total);
+    const scope = document.getElementById('adm-teacher-scope');
+    if (scope) scope.textContent = teacherFilterActive() ? '· 전체 ' + num((s.all || []).length) + '명 중' : '· 최근 등록 순';
     if (!s.rows.length) {
-      list.innerHTML = '<div class="adm-empty">조건에 맞는 선생님이 없습니다.</div>';
+      list.innerHTML = '<div class="adm-empty">조건에 맞는 선생님이 없습니다.' + (teacherFilterActive() ? ' ‘전체/협의’ 포함을 켜거나 조건을 줄여 보세요.' : '') + '</div>';
     } else {
       list.innerHTML = '<div class="adm-row adm-row-head adm-row-6">' +
           '<span>선생님</span><span>연락처</span><span>과목</span><span>지역</span><span>등록일</span><span>전공 인증</span>' +
         '</div>' + s.rows.map((r) => {
         const phone = phoneOf(r, ['m_cell_1', 'm_cell_2', 'm_cell_3']);
+        const region = String(r.m_addr_1 || '').trim() || [r.m_sido_1, r.m_sigungu_1].filter(Boolean).join(' ');
         return '<button class="adm-row adm-row-6" type="button" data-admin-action="teacher-open" data-id="' + r.m_user_no + '">' +
           '<span class="adm-name">' + esc(dash(r.m_name)) + (r.m_verified ? ' <span class="adm-st adm-done">인증</span>' : '') + '</span>' +
           '<span class="adm-mono">' + esc(dash(phone)) + '</span>' +
           '<span>' + esc(teacherSubject(r)) + '</span>' +
-          '<span class="adm-addr">' + esc([r.m_sido_1, r.m_sigungu_1].filter(Boolean).join(' ') || '-') + '</span>' +
+          '<span class="adm-addr" title="' + esc(region) + '">' + esc(region.slice(0, 30) || '-') + '</span>' +
           '<span class="adm-date">' + esc(dateOf(r.m_visit_date)) + '</span>' +
           '<span>' + (r.m_verified ? '<span class="adm-st adm-done">전공 인증</span>' : '<span class="adm-st adm-wait">미인증</span>') + '</span>' +
         '</button>';
@@ -639,6 +890,7 @@ window.LNAdmin = (function () {
         btn.className = 'btn ' + (on ? 'btn-ghost' : 'btn-primary') + ' btn-sm';
       }
       toastAdmin(on ? '전공 인증을 승인했습니다.' : '전공 인증을 해제했습니다.');
+      (state.teacher.all || []).forEach((x) => { if (Number(x.m_user_no) === Number(id)) x.m_verified = on; });
       loadTeachers();
     } catch (err) {
       toastAdmin(err.message || '저장하지 못했습니다.');
@@ -803,16 +1055,54 @@ window.LNAdmin = (function () {
     });
   });
 
+  const T_FILTER_IDS = {
+    'adm-t-sex': 'sex', 'adm-t-subject': 'subject', 'adm-t-kind': 'kind', 'adm-t-sido': 'sido',
+    'adm-t-sigungu': 'sigungu', 'adm-t-verified': 'verified', 'adm-t-career': 'career',
+    'adm-t-edu': 'edu', 'adm-t-target': 'target',
+  };
+  const L_FILTER_IDS = {
+    'adm-l-sex': 'sex', 'adm-l-subject': 'subject', 'adm-l-kind': 'kind', 'adm-l-sido': 'sido', 'adm-l-sigungu': 'sigungu',
+  };
+  function refreshKind(kind) {
+    const el = document.getElementById(kind === 'teacher' ? 'adm-t-kind' : 'adm-l-kind');
+    if (!el) return;
+    el.innerHTML = kindOptionsInner(state[kind].subject, state[kind].kind);
+    el.value = state[kind].kind || '';
+  }
+  function refreshSigungu(kind) {
+    const el = document.getElementById(kind === 'teacher' ? 'adm-t-sigungu' : 'adm-l-sigungu');
+    if (!el) return;
+    el.innerHTML = sigunguOptionsInner(kind);
+    el.disabled = !state[kind].sido;
+    el.value = state[kind].sigungu || '';
+  }
+
   document.addEventListener('change', (e) => {
     const el = e.target;
     if (el.id === 'adm-lesson-status') {
-      state.lesson.status = el.value; state.lesson.page = 1;
-      switchTab('lessons');
+      state.lesson.status = el.value;
+      applyLessonFilters(true);
       return;
     }
-    if (el.id === 'adm-teacher-verified') {
-      state.teacher.verified = el.value; state.teacher.page = 1;
-      switchTab('teachers');
+    if (L_FILTER_IDS[el.id]) {
+      const s = state.lesson;
+      s[L_FILTER_IDS[el.id]] = el.value;
+      if (el.id === 'adm-l-sido') { s.sigungu = ''; refreshSigungu('lesson'); }
+      if (el.id === 'adm-l-subject') { s.kind = ''; refreshKind('lesson'); }
+      applyLessonFilters(true);
+      return;
+    }
+    if (T_FILTER_IDS[el.id]) {
+      const s = state.teacher;
+      s[T_FILTER_IDS[el.id]] = el.value;
+      if (el.id === 'adm-t-sido') { s.sigungu = ''; refreshSigungu('teacher'); }
+      if (el.id === 'adm-t-subject') { s.kind = ''; refreshKind('teacher'); }
+      applyTeacherFilters(true);
+      return;
+    }
+    if (el.id === 'adm-t-broad') {
+      state.teacher.includeBroad = !!el.checked;
+      applyTeacherFilters(true);
       return;
     }
     if (el.dataset && el.dataset.adminAction === 'status-set') {
@@ -823,7 +1113,8 @@ window.LNAdmin = (function () {
         const hint = document.getElementById('adm-status-hint');
         if (hint) hint.textContent = '저장됨 · ' + new Date().toLocaleTimeString('ko-KR');
         toastAdmin('진행 상태를 "' + val + '"(으)로 저장했습니다.');
-        loadLessons();
+        (state.lesson.all || []).forEach((x) => { if (String(x.bd_idx) === String(id)) x.bd_etc = val; });
+        applyLessonFilters();
         paintCounts();
       }).catch((err) => {
         toastAdmin(err.message || '상태를 저장하지 못했습니다.');
@@ -831,11 +1122,20 @@ window.LNAdmin = (function () {
     }
   });
 
+  let dongTimer = null;
+  document.addEventListener('input', (e) => {
+    if (e.target.id !== 'adm-t-dong') return;
+    const v = e.target.value;
+    clearTimeout(dongTimer);
+    dongTimer = setTimeout(() => { state.teacher.dong = v; applyTeacherFilters(true); }, 250);
+  });
+
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
     const el = e.target;
-    if (el.id === 'adm-lesson-q') { e.preventDefault(); state.lesson.q = el.value; state.lesson.page = 1; switchTab('lessons'); }
-    else if (el.id === 'adm-teacher-q') { e.preventDefault(); state.teacher.q = el.value; state.teacher.page = 1; switchTab('teachers'); }
+    if (el.id === 'adm-lesson-q') { e.preventDefault(); state.lesson.q = el.value; applyLessonFilters(true); }
+    else if (el.id === 'adm-teacher-q') { e.preventDefault(); state.teacher.q = el.value; applyTeacherFilters(true); }
+    else if (el.id === 'adm-t-dong') { e.preventDefault(); clearTimeout(dongTimer); state.teacher.dong = el.value; applyTeacherFilters(true); }
     else if (el.id === 'adm-member-q') { e.preventDefault(); state.member.q = el.value; state.member.page = 1; switchTab('members'); }
   });
 
@@ -875,20 +1175,24 @@ window.LNAdmin = (function () {
       }
       case 'adm-lesson-search':
         state.lesson.q = (document.getElementById('adm-lesson-q') || {}).value || '';
-        state.lesson.page = 1;
+        applyLessonFilters(true);
+        break;
+      case 'adm-lesson-reset': {
+        const keep = state.lesson.all;
+        state.lesson = blankLesson();
+        state.lesson.all = keep;
         switchTab('lessons');
         break;
-      case 'adm-lesson-reset':
-        state.lesson = { q: '', status: '', page: 1, rows: [], total: 0, open: null, comments: null, loading: false };
-        switchTab('lessons');
-        break;
-      case 'adm-teacher-search':
+      }
+      case 'adm-teacher-search': {
+        const dEl = document.getElementById('adm-t-dong');
         state.teacher.q = (document.getElementById('adm-teacher-q') || {}).value || '';
-        state.teacher.page = 1;
-        switchTab('teachers');
+        if (dEl) state.teacher.dong = dEl.value;
+        applyTeacherFilters(true);
         break;
+      }
       case 'adm-teacher-reset':
-        state.teacher = { q: '', verified: '', page: 1, rows: [], total: 0, open: null, loading: false };
+        state.teacher = blankTeacher(state.teacher.all);
         switchTab('teachers');
         break;
       case 'adm-member-search':

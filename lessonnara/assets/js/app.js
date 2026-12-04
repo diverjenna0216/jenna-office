@@ -625,13 +625,14 @@
             first.rows.map((r, i) => '<option value="' + i + '">' + esc(r.dur) + '</option>').join('') +
           '</select></div>' +
           '<div class="field" style="margin-top:0"><label for="calc-count">레슨 횟수</label><select id="calc-count" class="input">' +
-            '<option value="m4">월 4회</option><option value="m8">월 8회</option>' +
+            '<option value="m4">월 4회</option><option value="m8">월 8회</option><option value="consult">월 8회 이상 (협의)</option>' +
           '</select></div>' +
         '</div>' +
         '<div id="calc-result" style="margin-top:18px;background:var(--violet-50);border:1px solid #e8e0ff;border-radius:14px;padding:18px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">' +
           '<div><span style="font-size:12.5px;color:var(--muted);display:block">예상 월 레슨비</span><b id="calc-price" style="font-size:24px;font-weight:800;letter-spacing:-.04em;color:var(--violet-800)">' + esc(first.rows[0].m4) + '</b></div>' +
           '<span class="pill pill-mint">학부모 수수료 0원</span>' +
         '</div>' +
+        '<p id="calc-consult-note" style="display:none;font-size:12.5px;color:var(--violet-700);font-weight:700;margin-top:10px;line-height:1.7">월 8회 이상은 선생님·경력에 따라 별도 조율됩니다. <a href="#/request" style="text-decoration:underline">레슨신청</a> 또는 15분 무료 방문상담으로 정확한 금액을 안내받으세요.</p>' +
         '<p style="font-size:12px;color:var(--muted);margin-top:10px">실제 금액은 선생님의 레슨 경력과 학력, 레슨 성격(취미/입시)에 따라 조정될 수 있습니다. 시작 전 15분 무료 방문상담 후 결정하실 수 있어요.</p>' +
       '</div>';
 
@@ -660,18 +661,23 @@
     const time = document.getElementById('calc-time');
     const count = document.getElementById('calc-count');
     const out = document.getElementById('calc-price');
+    const note = document.getElementById('calc-consult-note');
     if (!sub || !time || !count || !out) return;
     const group = () => D.fees.find((x) => x.key === sub.value) || D.fees[0];
     const update = () => {
       const g = group();
       const row = g.rows[Number(time.value)] || g.rows[0];
-      out.textContent = count.value === 'm8' ? (row.m8 || row.m4) : row.m4;
+      const consult = count.value === 'consult';
+      out.textContent = consult ? '협의 (선생님·경력에 따라 별도 조율)' : (count.value === 'm8' ? (row.m8 || row.m4) : row.m4);
+      out.style.fontSize = consult ? '16.5px' : '24px';
+      out.style.lineHeight = '1.35';
+      if (note) note.style.display = consult ? 'block' : 'none';
     };
     const renderTimes = () => {
       const g = group();
       const m8 = g.rows.some((r) => !!r.m8);
       time.innerHTML = g.rows.map((r, i) => '<option value="' + i + '">' + esc(r.dur) + '</option>').join('');
-      count.innerHTML = '<option value="m4">월 4회</option>' + (m8 ? '<option value="m8">월 8회</option>' : '');
+      count.innerHTML = '<option value="m4">월 4회</option>' + (m8 ? '<option value="m8">월 8회</option>' : '') + '<option value="consult">월 8회 이상 (협의)</option>';
       update();
     };
     sub.addEventListener('change', renderTimes);
@@ -1594,6 +1600,19 @@
     });
     return out;
   }
+  /* 선생님 등록 — 과목(대분류) → 세부 전공 악기 2단 선택 */
+  const SUBJECT_GROUPS = [['1', '피아노'], ['2', '클래식악기'], ['3', '국악'], ['4', '실용음악'], ['5', '음악이론']];
+  function subjectGroupOptions(selected) {
+    return '<option value="">선택</option>' + SUBJECT_GROUPS.map((g) => '<option value="' + g[0] + '"' + (g[0] === String(selected) ? ' selected' : '') + '>' + esc(g[1]) + '</option>').join('');
+  }
+  function kindOptionsByGroup(group, selected) {
+    if (!group) return '<option value="">과목을 먼저 선택</option>';
+    return Object.keys(API.KIND[group] || {}).map((k) => {
+      let label = API.KIND[group][k];
+      if (Number(group) === 1 && Number(k) === 3) label = '피아노(클래식)';
+      return '<option value="' + k + '"' + (String(k) === String(selected) ? ' selected' : '') + '>' + esc(label) + '</option>';
+    }).join('');
+  }
   function req(label) { return '<span class="req">*</span>'; }
 
   function pageRequest() {
@@ -1805,8 +1824,9 @@
       '</ul></div>' +
       '<div class="grid-2">' +
         '<div class="field"><label for="tr-name">활동명 (또는 이름)' + req() + '</label><input class="input" id="tr-name" name="name" data-label="활동명" required placeholder="예: 김하늘" /><span class="err">활동명을 입력해주세요.</span><p class="field-help" data-role="name-mask">공개 프로필에는 ‘최OO’ 선생님처럼 마스킹되어 표시됩니다.</p></div>' +
-        '<div class="field"><label for="tr-subject">레슨 과목' + req() + '</label><select class="input" id="tr-subject" name="subject" data-label="레슨 과목" required>' + instrumentOptions() + '</select><span class="err">레슨 과목을 선택해주세요.</span></div>' +
+        '<div class="field"><label for="tr-subject">과목' + req() + '</label><select class="input" id="tr-subject" name="subjectGroup" data-label="과목" required>' + subjectGroupOptions('') + '</select><span class="err">과목을 선택해주세요.</span></div>' +
       '</div>' +
+      '<div class="field"><label for="tr-kind">세부 전공 악기' + req() + '</label><select class="input" id="tr-kind" name="instrument" data-label="세부 전공 악기" required>' + kindOptionsByGroup('', '') + '</select><span class="err">세부 전공 악기를 선택해주세요.</span><p class="field-help"><strong>바이올린·첼로·플루트·리코더·칼림바·오카리나</strong>처럼 실제 레슨 악기를 골라주세요. 관리자 검색과 레슨 매칭이 이 악기로 바로 이루어집니다.</p></div>' +
       '<div class="grid-2">' +
         '<div class="field"><label>성별' + req() + '</label><div class="check-row" data-required-group="tr-gender">' +
           '<label class="check"><input type="radio" name="gender" value="남자" required />남자</label>' +
@@ -1815,6 +1835,11 @@
           [1, 2, 3, 4, 5, 6, 7, 8].map((n) => '<option value="' + n + '">' + (n === 1 ? '1년 이하' : n + '년 이상') + '</option>').join('') +
         '</select><p class="field-help">경력을 선택하면 프로필에 표시됩니다.</p></div>' +
       '</div>' +
+      '<div class="grid-2">' +
+        '<div class="field"><label for="tr-edu">학력 구분 <span style="font-weight:600;color:var(--muted);font-size:12px">(선택)</span></label><select class="input" id="tr-edu" name="teacherType"><option value="">선택 안 함</option><option value="1">대학생</option><option value="2">대학졸업</option><option value="3">대학원생</option><option value="4">대학원졸업</option><option value="5">기타</option></select><p class="field-help">선택하면 관리자 검색의 ‘학력·구분’ 필터에 반영됩니다.</p></div>' +
+        '<div class="field"><label for="tr-school">출신 학교 <span style="font-weight:600;color:var(--muted);font-size:12px">(선택)</span></label><input class="input" id="tr-school" name="school" maxlength="50" placeholder="예: 한국예술종합학교" /></div>' +
+      '</div>' +
+      '<div class="field"><label for="tr-major">전공 <span style="font-weight:600;color:var(--muted);font-size:12px">(선택)</span></label><input class="input" id="tr-major" name="major" maxlength="50" placeholder="예: 바이올린 전공" /><p class="field-help">자기소개에 적은 학력·전공을 한 줄로 정리해 두면 관리자 매칭과 프로필 표시가 정확해집니다.</p></div>' +
       '<div class="grid-2">' +
         '<div class="field"><label for="tr-phone">휴대폰 번호' + req() + '</label><input class="input" id="tr-phone" name="phone" data-label="휴대폰 번호" required inputmode="tel" autocomplete="tel" placeholder="010-0000-0000" /><span class="err">휴대폰 번호를 확인해주세요. (예: 010-0000-0000)</span><p class="field-help">레슨 연결 안내에만 사용하고, 사이트에는 공개되지 않아요.</p></div>' +
         '<div class="field"><label for="tr-kakao">카카오톡 아이디' + req() + '</label><input class="input" id="tr-kakao" name="kakaoId" data-label="카카오톡 아이디" required placeholder="예: jenna_piano" /><span class="err">카카오톡 아이디를 입력해주세요.</span><p class="field-help"><strong>레슨안내 및 소통 시 필요</strong> · 사이트에는 공개되지 않아요.</p></div>' +
@@ -2187,8 +2212,10 @@
         toast('방문 레슨 가능 지역을 하나 이상 선택해주세요.');
         return;
       }
-      const codes = API.codesFor(data.subject);
-      if (!codes) { toast('레슨 과목을 다시 선택해주세요.'); return; }
+      const subj = Number(data.subjectGroup);
+      const kindNo = Number(data.instrument);
+      const kindName = API.kindLabel(subj, kindNo);
+      if (!subj || !kindName) { toast('과목과 세부 전공 악기를 선택해주세요.'); return; }
       const gBtn = form.querySelector('button[type="submit"]');
       const gOld = gBtn ? gBtn.innerHTML : '';
       if (gBtn) { gBtn.disabled = true; gBtn.innerHTML = '등록 중…'; }
@@ -2199,12 +2226,15 @@
           p_sex: data.gender === '남자' ? 1 : 2,
           p_phone: phone,
           p_kakao: kakaoId,
-          p_subject: codes.s,
-          p_kind: codes.k,
-          p_instrument_name: data.subject,
+          p_subject: subj,
+          p_kind: kindNo,
+          p_instrument_name: kindName,
           p_career: data.career ? Number(data.career) : null,
           p_areas: areaSel.map((a) => ({ sido: a.sido, gu: a.gu || '' })),
           p_intro: data.intro,
+          p_teacher_type: data.teacherType ? Number(data.teacherType) : null,
+          p_school: (data.school || '').trim() || null,
+          p_major: (data.major || '').trim() || null,
         });
       } catch (err) {
         if (gBtn) { gBtn.disabled = false; gBtn.innerHTML = gOld; }
@@ -2212,6 +2242,8 @@
         return;
       }
       const rec = Object.assign({ id: 'TR' + teacherNo, teacherNo: teacherNo, at: today(), verified: '' }, data, {
+        subject: kindName,
+        subjectGroup: API.SUBJECT[subj] || '',
         phone: phone,
         kakaoId: kakaoId,
         contactType: 'phone',
@@ -2332,6 +2364,10 @@
       regState.method = cb.value;
       const panel = document.getElementById('verify-panel');
       if (panel) panel.innerHTML = verifyPanel(cb.value);
+    }
+    if (cb.id === 'tr-subject') {
+      const k = document.getElementById('tr-kind');
+      if (k) { k.innerHTML = kindOptionsByGroup(cb.value, ''); setFieldError(k, false); }
     }
   });
 
