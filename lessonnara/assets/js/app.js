@@ -1465,7 +1465,7 @@
     const status = app.verified === 'pending' ? '전공 인증 검토 중' : '전공 인증 미신청';
     return '<div class="reg-resume">' +
       '<span class="ic">' + ICON.user + '</span>' +
-      '<div><b>최근 등록한 프로필: ' + esc(app.name) + ' · ' + esc(app.subject) + '</b>' +
+      '<div><b>최근 등록한 프로필: ' + esc(app.name) + ' <span style="font-weight:700;color:var(--muted)">(공개 표시 ' + esc(D.maskName(app.name)) + ')</span> · ' + esc(app.subject) + '</b>' +
       '<p>접수번호 ' + esc(app.id) + ' · ' + status + '</p></div>' +
       '<button class="btn btn-soft btn-sm" type="button" data-action="reg-resume" data-id="' + esc(app.id) + '">전공 인증 이어서 하기</button>' +
     '</div>';
