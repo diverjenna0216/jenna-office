@@ -888,7 +888,15 @@
     if (lessonState.instrument) API.instrumentFilters(lessonState.instrument).forEach((x) => f.push(x));
     if (lessonState.q) {
       const q = API.clean(lessonState.q);
-      if (q) f.push(API.exOr([API.ilike('title', q), API.ilike('sido', q), API.ilike('sigungu', q), API.ilike('writer_masked', q)]));
+      if (q) {
+        const items = [API.ilike('title', q), API.ilike('sido', q), API.ilike('sigungu', q), API.ilike('writer_masked', q)];
+        const c = API.codesFor(q);
+        if (c) {
+          items.push(API.exAnd([API.eq('subject_code_1', c.s), API.eq('subject_kind_code_1', c.k)]));
+          items.push(API.exAnd([API.eq('subject_code_2', c.s), API.eq('subject_kind_code_2', c.k)]));
+        }
+        f.push(API.exOr(items));
+      }
     }
     return API.topAnd(f);
   }
@@ -1099,7 +1107,15 @@
     if (teacherState.gu) f.push(API.exOr([API.eq('sigungu', teacherState.gu), API.ilike('lesson_area', teacherState.gu)]));
     if (teacherState.q) {
       const q = API.clean(teacherState.q);
-      if (q) f.push(API.exOr([API.ilike('lesson_area', q), API.ilike('sido', q), API.ilike('sigungu', q), API.ilike('school', q), API.ilike('major', q), API.ilike('instrument_name', q)]));
+      if (q) {
+        const items = [API.ilike('lesson_area', q), API.ilike('sido', q), API.ilike('sigungu', q), API.ilike('school', q), API.ilike('major', q), API.ilike('instrument_name', q)];
+        const c = API.codesFor(q);
+        if (c) {
+          items.push(API.exAnd([API.eq('subject_code_1', c.s), API.eq('subject_kind_code_1', c.k)]));
+          items.push(API.exAnd([API.eq('subject_code_2', c.s), API.eq('subject_kind_code_2', c.k)]));
+        }
+        f.push(API.exOr(items));
+      }
     }
     return API.topAnd(f);
   }
