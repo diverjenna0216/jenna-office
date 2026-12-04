@@ -46,6 +46,7 @@
     headset: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13a8 8 0 0 1 16 0"/><rect x="2.8" y="13" width="4.4" height="6.4" rx="2"/><rect x="16.8" y="13" width="4.4" height="6.4" rx="2"/><path d="M20 19.4v.6a2 2 0 0 1-2 2h-3"/></svg>',
     clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 2"/></svg>',
     shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v6c0 4.4 3 7.8 7 9 4-1.2 7-4.6 7-9V6Z"/><path d="m9 12 2.2 2.2L15.4 10"/></svg>',
+    badge: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="9" r="5.6"/><path d="m9.4 5.9 2.6 2.8 2.6-2.8"/><path d="M9 14.2 7.8 21l4.2-2.3 4.2 2.3-1.2-6.8"/></svg>',
     spark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8"/></svg>',
     doc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7Z"/><path d="M14 3v4h4M9 13h6M9 17h4"/></svg>',
     bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8.5a6 6 0 1 0-12 0c0 5-2 6.5-2 6.5h16s-2-1.5-2-6.5Z"/><path d="M10.3 19a2 2 0 0 0 3.4 0"/></svg>',
@@ -147,7 +148,7 @@
     if (path === '#/home' || path === '#/') return -1;
     if (/^#\/(fees|areas)/.test(path)) return 0;
     if (/^#\/(guide|process)/.test(path)) return 1;
-    if (/^#\/(request|teacher-register|lessons|lesson)/.test(path)) return 2;
+    if (/^#\/(request|teacher-register|teacher-join|lessons|lesson)/.test(path)) return 2;
     if (/^#\/teachers/.test(path)) return 3;
     if (/^#\/(notices|notice|faq|qna|reviews|contact|instruments|governor)/.test(path)) return 4;
     if (/^#\/(about|promise|musicchef|terms|sitemap)/.test(path)) return 5;
@@ -317,7 +318,7 @@
     return '<button class="teacher-card" data-action="teacher-modal" data-id="' + t.id + '" type="button">' +
       '<span class="teacher-top">' +
         '<span class="avatar-lg ' + (t.gender === 'M' ? 'm' : 'f') + '">' + esc(t.name.slice(0, 1)) + '</span>' +
-        '<span><span class="teacher-name">' + esc(t.name) + ' 선생님</span>' +
+        '<span><span class="teacher-name-row"><span class="teacher-name">' + esc(t.name) + ' 선생님</span>' + (t.verified ? regBadge('전공 인증', 'sm') : '') + '</span>' +
         '<span class="teacher-meta">' + esc(t.subject) + ' · ' + (t.gender === 'M' ? '남자' : '여자') + ' 선생님</span></span>' +
       '</span>' +
       '<span class="teacher-area">' + ICON.pin + ' ' + esc(t.area) + '</span>' +
@@ -420,7 +421,7 @@
             '<button class="tab active" role="tab" aria-selected="true" data-action="home-gender" data-gender="M">남자 선생님 <span class="count">' + num(D.stats.teachersM) + '</span></button>' +
             '<button class="tab" role="tab" aria-selected="false" data-action="home-gender" data-gender="F">여자 선생님 <span class="count">' + num(D.stats.teachersF) + '</span></button>' +
           '</div>' +
-          '<span class="pill pill-mint">' + ICON.shield + '학력·경력 서류 확인</span>' +
+          '<span class="pill pill-verified">' + ICON.badge + '전공 인증 배지 운영</span>' +
         '</div>' +
         '<div class="teacher-grid" id="home-teachers">' + male.map(teacherCard).join('') + '</div>' +
       '</div></section>';
@@ -438,7 +439,7 @@
         '<div class="feature-list feature-2col">' +
           '<div class="feature"><span class="ic">' + ICON.headset + '</span><div><h3>무료 방문상담 15분</h3><p>선생님이 직접 방문해 학생의 성향과 레슨 방향을 확인합니다. 방문상담은 레슨 횟수에 포함되지 않습니다.</p></div></div>' +
           '<div class="feature"><span class="ic">' + ICON.tag + '</span><div><h3>학부모 수수료 0원</h3><p>레슨 연결 수수료는 선생님만 부담합니다. 입회비처럼 레슨비 외 추가 비용이 발생하지 않습니다.</p></div></div>' +
-          '<div class="feature"><span class="ic">' + ICON.shield + '</span><div><h3>학력·경력 검증</h3><p>선생님 등록 후 본사에서 학력과 경력 서류를 확인하고, 방문상담 시 학생증·졸업증명서를 제시합니다.</p></div></div>' +
+          '<div class="feature"><span class="ic">' + ICON.badge + '</span><div><h3>간편 등록 + 전공 인증</h3><p>이름·연락처·과목·지역만으로 1분 만에 등록합니다. 전공 인증을 마친 선생님은 프로필에 ‘전공 인증’ 배지가 표시되고 매칭 시 우선 노출됩니다.</p></div></div>' +
           '<div class="feature"><span class="ic">' + ICON.map + '</span><div><h3>전국 방문 레슨</h3><p>서울·경기부터 제주까지, 선생님 거주지에서 가까운 곳으로 배정해 이동 부담을 줄입니다.</p></div></div>' +
         '</div>' +
       '</div></section>';
@@ -610,7 +611,8 @@
             '<a class="btn btn-ghost" href="#/lessons">새로 들어온 레슨' + ICON.arrow + '</a>' +
           '</div>' +
           '<div class="prose" style="margin-top:26px"><h3 style="font-size:16px;font-weight:800;margin-bottom:8px">등록 전 확인해주세요</h3>' +
-            '<p>· 주민등록증, 재학증명서 또는 졸업증명서, 최근 6개월 이내 사진을 정확히 첨부해 주세요. 서류가 확실하지 않으면 레슨을 연결받기 어렵습니다.</p>' +
+            '<p>· 등록은 활동명·연락처·과목·가능 지역·한 줄 소개만으로 1분 만에 끝납니다. 주민등록번호·상세주소·증명서는 처음부터 요구하지 않습니다.</p>' +
+            '<p>· 프로필에 ‘전공 인증’ 배지를 받고 싶을 때만, 졸업·재학증명서 사진 / 대학교 웹메일(.ac.kr) / 연주·레슨 영상 링크 / 카카오톡 채널 중 한 가지로 선택 인증하세요. 서류 사진은 주민등록번호 뒷자리·상세주소를 가려서 올려주세요.</p>' +
             '<p>· 무료방문 상담 시 학생증(재학증명서) 또는 졸업증명서를 학부모님께 보여드려야 하며, 방문상담은 레슨 횟수에 포함되지 않습니다.</p>' +
             '<p>· 첫 레슨 후 이용후기 게시판에 양식에 맞춰 글을 작성하고, 개인정보 보호를 위해 비밀글로 남겨 주세요.</p>' +
             '<p>· 댓글에는 핸드폰번호 등 개인정보를 절대 입력하지 마세요.</p>' +
@@ -958,7 +960,7 @@
         '<div class="profile-hero">' +
           '<span class="avatar-lg ' + (t.gender === 'M' ? 'm' : 'f') + '">' + esc(t.name.slice(0, 1)) + '</span>' +
           '<div><h3>' + esc(t.name) + ' 선생님</h3><div class="meta">' + esc(t.subject) + ' · ' + (t.gender === 'M' ? '남자' : '여자') + ' 선생님</div>' +
-          '<div style="margin-top:8px"><span class="pill pill-mint">' + ICON.shield + '등록 서류 확인</span></div></div>' +
+          '<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">' + (t.verified ? regBadge('전공 인증') : '<span class="pill pill-gray">기본 등록</span>') + '<span class="pill pill-mint">' + ICON.shield + '레슨 매니저 확인</span></div></div>' +
         '</div>' +
         '<div class="profile-block"><h4>레슨 가능 지역</h4><div class="area-chips">' + areas.map((a) => '<span>' + esc(a) + '</span>').join('') + '</div></div>' +
         '<div class="profile-block"><h4>등록 정보</h4><dl class="kv">' +
@@ -966,7 +968,7 @@
           '<dt>프로필 번호</dt><dd>' + t.id + '</dd>' +
           '<dt>등록일</dt><dd>' + esc(t.date) + '</dd>' +
         '</dl></div>' +
-        '<div class="thread-empty" style="margin-top:16px">학력·경력·레슨 스타일 등 상세 소개는 레슨 매니저가 확인 후 안내드립니다. 방문상담 시 학생증(재학증명서) 또는 졸업증명서를 확인할 수 있습니다.</div>' +
+        '<div class="thread-empty" style="margin-top:16px">학력·경력·레슨 스타일 등 상세 소개는 레슨 매니저가 확인 후 안내드립니다. ‘전공 인증’ 배지가 있는 선생님은 전공 사실을 확인한 프로필입니다.</div>' +
       '</div>' +
       '<div class="modal-foot"><button class="btn btn-primary" data-action="kakao">' + ICON.chat + '이 선생님 문의</button><a class="btn btn-ghost" href="#/request" data-modal-close>레슨 신청</a></div>',
       { label: t.name + ' 선생님 프로필' }
@@ -1261,82 +1263,230 @@
     '</form>';
   }
 
+  /* =========================================================
+     선생님 등록 — 2단계 (선(先) 간편 등록 → 후(後) 선택 인증)
+     ========================================================= */
+  let regState = { app: null, method: 'docs' };
+
+  function regBadge(text, cls) {
+    return '<span class="pill pill-verified' + (cls ? ' ' + cls : '') + '">' + ICON.badge + (text || '전공 인증') + '</span>';
+  }
+
+  function regBanner(step) {
+    let s1, s2;
+    if (step === 2) {
+      s1 = '<li class="done"><span class="n">' + ICON.check + '</span><span>간편 기본 등록<span class="tag">완료</span></span></li>';
+      s2 = '<li class="active"><span class="n">2</span><span>전공 인증 배지<span class="tag">선택</span></span></li>';
+    } else if (step === 'done') {
+      s1 = '<li class="done"><span class="n">' + ICON.check + '</span><span>간편 기본 등록<span class="tag">완료</span></span></li>';
+      s2 = '<li class="done"><span class="n">' + ICON.check + '</span><span>전공 인증 배지<span class="tag">신청 완료</span></span></li>';
+    } else {
+      s1 = '<li class="active"><span class="n">1</span><span>간편 기본 등록<span class="tag">필수 · 1분</span></span></li>';
+      s2 = '<li><span class="n">2</span><span>전공 인증 배지<span class="tag">선택</span></span></li>';
+    }
+    return '<div class="reg-banner">' +
+      '<div class="reg-copy">' +
+        '<span class="reg-eyebrow">' + ICON.spark + '선생님 등록</span>' +
+        '<h2>1분 만에 <em>간편 등록</em>하고,<br>전공 인증은 <em>나중에 선택</em>하세요</h2>' +
+        '<p>활동명·연락처·과목·지역만 입력하면 바로 프로필이 등록됩니다. 주민등록번호·상세주소·증명서는 처음부터 요구하지 않아요.</p>' +
+      '</div>' +
+      '<ol class="reg-steps">' + s1 + s2 + '</ol>' +
+    '</div>';
+  }
+
+  function regResumeBar() {
+    const list = S.teacherApps || [];
+    if (!list.length) return '';
+    const app = list[list.length - 1];
+    const status = app.verified === 'pending' ? '전공 인증 검토 중' : '전공 인증 미신청';
+    return '<div class="reg-resume">' +
+      '<span class="ic">' + ICON.user + '</span>' +
+      '<div><b>최근 등록한 프로필: ' + esc(app.name) + ' · ' + esc(app.subject) + '</b>' +
+      '<p>접수번호 ' + esc(app.id) + ' · ' + status + '</p></div>' +
+      '<button class="btn btn-soft btn-sm" type="button" data-action="reg-resume" data-id="' + esc(app.id) + '">전공 인증 이어서 하기</button>' +
+    '</div>';
+  }
+
   function pageTeacherRegister() {
-    const html = pageHead('선생님 등록', '레슨나라 선생님으로 등록하고 싶으시다면 아래 양식을 작성해 주세요. 서류 확인 후 레슨을 연결해 드립니다.', [['레슨신청'], ['선생님 등록']]) +
+    regState = { app: null, method: 'docs' };
+    const html = pageHead('선생님 등록', '이름·연락처·과목·지역만 있으면 1분 만에 등록됩니다. 전공 인증은 등록 후 원할 때 선택하세요.', [['레슨신청'], ['선생님 등록']]) +
       '<div class="page-body"><div class="container">' +
         '<div class="layout-side">' +
           '<aside class="side-nav"><p class="side-title">레슨신청</p><a href="#/request">레슨신청</a><a href="#/teacher-register" class="active">선생님 등록</a><a href="#/lessons">새로 들어온 레슨</a><a href="#/teachers">선생님 찾기</a></aside>' +
-          '<div id="register-wrap">' + teacherForm() + '</div>' +
+          '<div id="register-wrap">' + regBanner(1) + regResumeBar() + teacherQuickForm() + '</div>' +
         '</div>' +
       '</div></div>';
     return { title: '선생님 등록 — 레슨나라', html: html };
   }
 
-  function teacherForm() {
-    return '<form class="form-card" data-form="teacher" novalidate>' +
-      '<div class="form-section" style="margin-top:0;padding-top:0;border-top:0">' +
-        '<h3><span class="num">1</span>기본 정보</h3>' +
-        '<div class="grid-2">' +
-          '<div class="field"><label for="tr-name">이름' + req() + '</label><input class="input" id="tr-name" name="name" data-label="이름" required placeholder="실명" /></div>' +
-          '<div class="field"><label for="tr-gender">성별' + req() + '</label><select class="input" id="tr-gender" name="gender" data-label="성별" required><option value="">선택</option><option>남자</option><option>여자</option></select></div>' +
-        '</div>' +
-        '<div class="grid-2">' +
-          '<div class="field"><label for="tr-year">출생년도' + req() + '</label><select class="input" id="tr-year" name="birth" data-label="출생년도" required>' + yearOptions(new Date().getFullYear(), 1950) + '</select></div>' +
-          '<div class="field"><label for="tr-phone">휴대폰 번호' + req() + '</label><input class="input" id="tr-phone" name="phone" data-label="휴대폰 번호" required inputmode="tel" placeholder="010-0000-0000" /></div>' +
-        '</div>' +
-        '<div class="field"><label for="tr-email">이메일주소' + req() + '</label><input class="input" id="tr-email" name="email" data-label="이메일주소" required type="email" placeholder="name@example.com" /></div>' +
-        '<div class="field"><label for="tr-addr">실거주지' + req() + '</label><input class="input" id="tr-addr" name="addr" data-label="실거주지" required placeholder="시·도, 시·군·구, 동" /></div>' +
-        '<div class="field"><label for="tr-email_yn">이메일 수신 여부</label><select class="input" id="tr-email_yn" name="emailYn"><option>수신동의</option><option>수신하지 않음</option></select></div>' +
-      '</div>' +
+  function contactHelp(type) {
+    return type === 'kakao'
+      ? '카카오톡 1:1 채팅으로 안내드려요. 아이디는 사이트에 공개되지 않습니다.'
+      : '레슨 연결 안내에만 사용하고, 사이트에는 공개되지 않아요.';
+  }
 
-      '<div class="form-section">' +
-        '<h3><span class="num">2</span>학력·경력</h3>' +
-        '<div class="grid-2">' +
-          '<div class="field"><label for="tr-class">선생님 분류' + req() + '</label><select class="input" id="tr-class" name="class" data-label="선생님 분류" required><option value="">선택</option><option>대학생</option><option>대학졸업</option><option>대학원생</option><option>대학원졸업</option><option>기타</option></select></div>' +
-          '<div class="field"><label for="tr-career">경력' + req() + '</label><select class="input" id="tr-career" name="career" data-label="경력" required><option value="">선택</option><option>1년 이하</option>' + [2, 3, 4, 5, 6, 7, 8].map((n) => '<option>' + n + '년 이상</option>').join('') + '</select></div>' +
-        '</div>' +
-        '<div class="grid-2">' +
-          '<div class="field"><label for="tr-school">학교명' + req() + '</label><input class="input" id="tr-school" name="school" data-label="학교명" required placeholder="예: 00대학교 음악학과" /></div>' +
-          '<div class="field"><label for="tr-status">졸업여부' + req() + '</label><select class="input" id="tr-status" name="status" data-label="졸업여부" required><option value="">선택</option><option>재학</option><option>휴학</option><option>졸업</option><option>수료</option><option>중퇴</option></select></div>' +
-        '</div>' +
-        '<div class="field"><label for="tr-major">전공 / 부전공</label><input class="input" id="tr-major" name="major" placeholder="예: 피아노 전공 / 작곡 부전공" /></div>' +
+  function teacherQuickForm() {
+    return '<form class="form-card" data-form="teacher-quick" novalidate>' +
+      '<div class="reg-card-head">' +
+        '<span class="reg-step-no">STEP 1</span>' +
+        '<h3>간편 기본 등록 <span class="reg-opt">필수</span></h3>' +
+        '<p class="hint">아래 항목만 채우면 끝나요. 나머지 확인은 레슨 매니저가 연결 과정에서 도와드립니다.</p>' +
       '</div>' +
-
-      '<div class="form-section">' +
-        '<h3><span class="num">3</span>레슨 정보</h3>' +
-        '<div class="grid-2">' +
-          '<div class="field"><label for="tr-subject1">희망과목 1' + req() + '</label><select class="input" id="tr-subject1" name="subject1" data-label="희망과목 1" required>' + instrumentOptions() + '</select></div>' +
-          '<div class="field"><label for="tr-subject2">희망과목 2</label><select class="input" id="tr-subject2" name="subject2">' + instrumentOptions() + '</select></div>' +
-        '</div>' +
-        '<div class="grid-2">' +
-          '<div class="field"><label for="tr-fee">희망레슨비' + req() + '</label><input class="input" id="tr-fee" name="fee" data-label="희망레슨비" required placeholder="1만원 1회 / 1시간 기준" /></div>' +
-          '<div class="field"><label for="tr-students">레슨가능학생' + req() + '</label><select class="input" id="tr-students" name="students" data-label="레슨가능학생" required><option value="">선택</option><option>무관</option><option>유아</option><option>초/중/고</option><option>성인</option></select></div>' +
-        '</div>' +
-        '<div class="grid-2">' +
-          '<div class="field"><label for="tr-style">레슨스타일' + req() + '</label><select class="input" id="tr-style" name="style" data-label="레슨스타일" required><option value="">선택</option><option>일반레슨</option><option>입시레슨</option><option>유학레슨</option></select></div>' +
-          '<div class="field"><label for="tr-room">레슨실' + req() + '</label><select class="input" id="tr-room" name="room" data-label="레슨실" required><option value="">선택</option><option>무</option><option>유</option></select></div>' +
-        '</div>' +
-        '<div class="grid-2">' +
-          '<div class="field"><label for="tr-sido">레슨 가능지역 (시·도)' + req() + '</label><select class="input" id="tr-sido" name="sido" data-label="레슨 가능지역" required><option value="">선택</option>' + D.sidos.map((s) => '<option>' + esc(s) + '</option>').join('') + '</select></div>' +
-          '<div class="field"><label for="tr-area">레슨 가능지역 (구·군)' + req() + '</label><input class="input" id="tr-area" name="area" data-label="레슨 가능지역(구·군)" required placeholder="예: 연수구, 남동구, 송도" /></div>' +
-        '</div>' +
-        '<div class="field"><label for="tr-place">희망레슨장소' + req() + '</label><select class="input" id="tr-place" name="place" data-label="희망레슨장소" required><option value="">선택</option><option>선생님 집</option><option>학생 집</option><option>별도의 장소(레슨실)</option></select></div>' +
-        '<div class="field"><label for="tr-time">레슨가능 시간' + req() + '</label><input class="input" id="tr-time" name="time" data-label="레슨가능 시간" required placeholder="예: 평일 오후 4시~9시, 토요일 오전" /></div>' +
-        '<div class="field"><label for="tr-intro">간략소개 (레슨 가능지역)' + req() + '</label><input class="input" id="tr-intro" name="intro" data-label="간략소개" required placeholder="예: 서울 강남구, 고양시 덕양구, 충남 천안시" /></div>' +
-        '<div class="field"><label for="tr-history">이력사항 및 자기소개' + req() + '</label><textarea class="input" id="tr-history" name="history" data-label="이력사항 및 자기소개" required placeholder="활동내역, 연주경험, 앨범·음악작업, 레슨경력, 학원경력, 자격증 등을 자세히 적어주세요."></textarea></div>' +
-        '<div class="field"><label>증빙서류</label>' +
-          '<div class="grid-3">' +
-            '<label class="check" style="justify-content:flex-start;flex-direction:column;align-items:flex-start;gap:4px;padding:12px"><span style="font-size:13px;font-weight:700">주민등록증</span><input type="file" name="idcard" accept="image/*" style="font-size:11.5px;width:100%" /><span style="font-size:11px;color:var(--muted);font-weight:500">뒷자리는 가려주세요</span></label>' +
-            '<label class="check" style="justify-content:flex-start;flex-direction:column;align-items:flex-start;gap:4px;padding:12px"><span style="font-size:13px;font-weight:700">재학·졸업증명서</span><input type="file" name="proof" accept="image/*" style="font-size:11.5px;width:100%" /><span style="font-size:11px;color:var(--muted);font-weight:500">스캔·촬영 가능</span></label>' +
-            '<label class="check" style="justify-content:flex-start;flex-direction:column;align-items:flex-start;gap:4px;padding:12px"><span style="font-size:13px;font-weight:700">선생님 사진</span><input type="file" name="photo" accept="image/*" style="font-size:11.5px;width:100%" /><span style="font-size:11px;color:var(--muted);font-weight:500">최근 6개월 이내</span></label>' +
-          '</div>' +
-          '<p class="field-help">서류가 확실하지 않으면 레슨 연결이 어렵습니다. 시연용 화면에서는 파일이 전송되지 않습니다.</p>' +
-        '</div>' +
-        '<div class="agree-box"><div class="text">① 개인정보를 허위로 기재해서는 안 됩니다. ② 무료방문 상담 시 학생증(재학증명서) 또는 졸업증명서를 학부모님께 보여드려야 합니다. ③ 첫 레슨 후 이용후기 게시판에 비밀글로 후기를 남겨주세요. ④ 주민등록번호 뒷자리는 가리고 올려주세요. ⑤ 첫 달 레슨비의 50%는 회사로 입금해주세요.</div>' +
-          '<label><input type="checkbox" name="agree" data-label="선생님 이용약관 동의" required />위 유의사항과 선생님 이용약관에 동의합니다.</label></div>' +
-        '<div class="form-actions"><button class="btn btn-primary btn-lg" type="submit">' + ICON.check + '선생님 등록 신청</button><button class="btn btn-ghost btn-lg" type="reset">다시 쓰기</button></div>' +
+      '<div class="grid-2">' +
+        '<div class="field"><label for="tr-name">활동명 (또는 이름)' + req() + '</label><input class="input" id="tr-name" name="name" data-label="활동명" required placeholder="예: 김하늘 / 피아노 제나 선생님" /><span class="err">활동명을 입력해주세요.</span></div>' +
+        '<div class="field"><label for="tr-subject">레슨 과목' + req() + '</label><select class="input" id="tr-subject" name="subject" data-label="레슨 과목" required>' + instrumentOptions() + '</select><span class="err">레슨 과목을 선택해주세요.</span></div>' +
       '</div>' +
+      '<div class="field"><label>연락 방법' + req() + '</label><div class="check-row">' +
+        '<label class="check"><input type="radio" name="contactType" value="phone" data-label="연락 방법" required checked />휴대폰 번호</label>' +
+        '<label class="check"><input type="radio" name="contactType" value="kakao" />카카오톡 ID</label>' +
+      '</div><span class="err">연락 방법을 선택해주세요.</span></div>' +
+      '<div class="field"><label for="tr-contact">연락처' + req() + '</label><input class="input" id="tr-contact" name="contact" data-label="연락처" required inputmode="tel" placeholder="010-0000-0000" /><span class="err">연락처를 입력해주세요.</span><p class="field-help" data-role="contact-help">' + contactHelp('phone') + '</p></div>' +
+      '<div class="grid-2">' +
+        '<div class="field"><label for="tr-sido">가능 지역 (시·도)' + req() + '</label><select class="input" id="tr-sido" name="sido" data-label="가능 지역" required><option value="">선택</option>' + D.sidos.map((s) => '<option>' + esc(s) + '</option>').join('') + '</select><span class="err">가능 지역(시·도)을 선택해주세요.</span></div>' +
+        '<div class="field"><label for="tr-area">가능 지역 (구·군)</label><input class="input" id="tr-area" name="area" placeholder="예: 연수구, 송도 (선택)" /></div>' +
+      '</div>' +
+      '<div class="field"><label for="tr-intro">한 줄 소개 · 경력 요약' + req() + '</label><textarea class="input" id="tr-intro" name="intro" data-label="한 줄 소개" required maxlength="120" rows="3" placeholder="예: 00대학교 피아노 전공, 초등 방문레슨 5년 했습니다."></textarea><span class="err">한 줄 소개를 입력해주세요.</span><p class="field-help">전공·경력·레슨 스타일 중 보여주고 싶은 것을 한 줄로 적어주세요. (120자 이내)</p></div>' +
+      '<div class="agree-box"><label><input type="checkbox" name="agree" data-label="최소 정보 수집 동의" required />프로필 등록을 위한 최소 정보(활동명·연락처·과목·지역·소개) 수집에 동의합니다.</label><span class="err">최소 정보 수집에 동의해주세요.</span><p class="field-help" style="margin:8px 0 0 27px">수집한 정보는 레슨 연결 목적으로만 사용합니다. 이 화면은 리뉴얼 시연용으로 실제 서버 전송 없이 이 기기에만 저장됩니다.</p></div>' +
+      '<div class="form-actions"><button class="btn btn-primary btn-lg" type="submit">' + ICON.check + '간편 등록 완료하기</button><a class="btn btn-ghost btn-lg" href="#/guide/teacher">선생님안내 보기</a></div>' +
+      '<p class="reg-note">' + ICON.shield + '<span>주민등록번호·상세주소·증명서는 이 단계에서 받지 않습니다. 전공 인증을 신청할 때만, 그것도 민감정보를 가린 사진으로 받아요.</span></p>' +
     '</form>';
+  }
+
+  const VERIFY_METHODS = [
+    { key: 'docs', icon: 'doc', title: '졸업·재학증명서 / 학생증·졸업장 사진', desc: '민감정보를 가린 사진 1장이면 충분해요.' },
+    { key: 'mail', icon: 'mail', title: '대학교 웹메일(.ac.kr) 인증', desc: '학교 메일로 온 인증만 누르면 서류 없이 끝나요.' },
+    { key: 'link', icon: 'note', title: '연주·레슨 영상 또는 SNS 링크', desc: '유튜브·인스타그램에 올린 연주나 레슨 영상으로 확인해요.' },
+    { key: 'kakao', icon: 'chat', title: '카카오톡 채널로 편하게 보내기', desc: '채널 1:1 채팅으로 사진을 보내면 매니저가 확인해요.' },
+  ];
+
+  function verifyOptions(selected) {
+    return '<div class="verify-options">' + VERIFY_METHODS.map((m) => (
+      '<label class="verify-option">' +
+        '<input type="radio" name="verifyMethod" value="' + m.key + '"' + (m.key === selected ? ' checked' : '') + ' />' +
+        '<span class="ic">' + ICON[m.icon] + '</span>' +
+        '<span><b>' + esc(m.title) + '</b><span class="d">' + esc(m.desc) + '</span></span>' +
+        '<span class="radio" aria-hidden="true"></span>' +
+      '</label>'
+    )).join('') + '</div>';
+  }
+
+  function verifyPanel(key) {
+    if (key === 'mail') {
+      return '<p class="verify-title">대학교 웹메일 인증</p>' +
+        '<div class="field"><label for="tr-acmail">학교 웹메일' + req() + '</label><input class="input" id="tr-acmail" name="acmail" type="email" data-label="학교 웹메일" required placeholder="hong@xxx.ac.kr" /><p class="field-help">.ac.kr 주소로 인증 링크를 보내드립니다. (시연 화면에서는 실제 발송되지 않아요)</p></div>';
+    }
+    if (key === 'link') {
+      return '<p class="verify-title">연주·레슨 영상 링크</p>' +
+        '<div class="field"><label for="tr-link">유튜브·인스타그램 링크' + req() + '</label><input class="input" id="tr-link" name="link" type="url" data-label="영상 링크" required placeholder="https://www.youtube.com/watch?v=..." /><p class="field-help">공개 링크여야 확인할 수 있어요. 1~2분짜리 연주 영상이나 레슨 현장 영상이면 충분합니다.</p></div>';
+    }
+    if (key === 'kakao') {
+      return '<p class="verify-title">카카오톡 채널로 사진 보내기</p>' +
+        '<div class="kakao-row"><span class="ic">' + ICON.chat + '</span><div><b>채널 ‘레슨나라’ 1:1 채팅</b><p>채팅을 열고 증명서·학생증 사진(민감정보 가림)을 보내주세요. 매니저가 확인 후 배지를 등록해 드립니다.</p></div></div>' +
+        '<a class="btn btn-soft btn-sm" style="margin-top:12px" href="' + esc(D.company.kakaoUrl) + '" target="_blank" rel="noopener">' + ICON.chat + '카카오톡 채널 열기</a>' +
+        '<label class="check" style="margin-top:12px"><input type="checkbox" name="kakaoSent" data-label="카톡 사진 전송 확인" required />카카오톡으로 인증 사진을 보냈어요</label>';
+    }
+    return '<p class="verify-title">증명서 · 학생증 사진</p>' +
+      '<div class="field"><label for="tr-proof">서류 사진 1장' + req() + '</label><input class="input file-input" id="tr-proof" name="proof" type="file" accept="image/*" data-label="서류 사진" required /><p class="field-help">주민등록번호 뒷자리·상세주소는 꼭 가린 뒤 올려주세요. 확인 후 원본은 즉시 파기합니다.</p></div>';
+  }
+
+  function regProfilePreview(app, state) {
+    const initial = esc(String(app.name || '선').slice(0, 1));
+    return '<div class="reg-preview">' +
+      '<p class="reg-preview-label">내 프로필 미리보기</p>' +
+      '<div class="teacher-card reg-preview-card">' +
+        '<span class="teacher-top">' +
+          '<span class="avatar-lg f">' + initial + '</span>' +
+          '<span><span class="teacher-name-row"><span class="teacher-name">' + esc(app.name) + ' 선생님</span>' + (state === 'pending' ? regBadge('전공 인증', 'sm') : '') + '</span>' +
+          '<span class="teacher-meta">' + esc(app.subject) + ' 레슨 · ' + esc(app.sido) + ' ' + esc(app.area || '') + '</span></span>' +
+        '</span>' +
+        '<span class="teacher-area">' + ICON.pin + ' ' + esc(app.sido) + ' ' + esc(app.area || '전체') + ' · ' + esc(app.intro) + '</span>' +
+        (state === 'pending' ? '' : '<span class="reg-badge-slot">' + ICON.badge + '전공 인증을 신청하면 이 자리에 배지가 표시됩니다</span>') +
+        '<span class="teacher-foot"><span class="date">오늘 등록</span><span class="go">프로필 보기' + ICON.chevron + '</span></span>' +
+      '</div>' +
+      '<div class="reg-later" style="margin-top:12px"><b>전공 인증 배지란?</b><p>졸업·재학 사실이나 전공을 확인한 선생님에게만 붙는 배지예요. 서류 1장, 학교 웹메일, 영상 링크, 카카오톡 중 편한 방법 하나로 신청할 수 있습니다.</p></div>' +
+    '</div>';
+  }
+
+  function scrollToEl(el) {
+    if (!el) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    const top = window.scrollY + el.getBoundingClientRect().top - 84;
+    window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+  }
+
+  function renderRegisterStep2(app) {
+    regState.app = app;
+    regState.method = 'docs';
+    const wrap = document.getElementById('register-wrap');
+    if (!wrap) return;
+    const contactLabel = app.contactType === 'kakao' ? '카카오톡 ID' : '연락처';
+    wrap.innerHTML = regBanner(2) +
+      '<div class="reg-done">' +
+        '<span class="reg-done-ic">' + ICON.checkCircle + '</span>' +
+        '<div><b>간편 등록 완료! 프로필이 등록되었습니다</b>' +
+          '<p>접수번호 <b style="color:var(--violet-800)">' + esc(app.id) + '</b> · 선생님 목록에 프로필이 올라가 새로 들어온 레슨에 바로 지원할 수 있어요.</p>' +
+          '<div class="reg-summary">' +
+            '<span><b>활동명</b>' + esc(app.name) + '</span>' +
+            '<span><b>과목</b>' + esc(app.subject) + '</span>' +
+            '<span><b>지역</b>' + esc(app.sido) + ' ' + esc(app.area || '') + '</span>' +
+            '<span><b>' + contactLabel + '</b>' + esc(app.contact) + '</span>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="reg-layout">' +
+        '<form class="form-card" data-form="teacher-verify" novalidate>' +
+          '<div class="reg-card-head">' +
+            '<span class="reg-step-no opt">STEP 2</span>' +
+            '<h3>전공 인증 배지 신청 <span class="reg-opt">선택</span></h3>' +
+            '<p class="hint">지금 하지 않아도 괜찮아요. 등록은 이미 끝났고, 나중에 언제든 신청할 수 있습니다.</p>' +
+          '</div>' +
+          '<div class="reg-benefit"><span class="ic">' + ICON.badge + '</span><div><b>인증을 완료하면 프로필에 ‘전공 인증’ 배지가 표시돼요</b><p>배지가 있는 프로필은 레슨 매칭 시 우선 노출됩니다. 학부모님이 보기에도 신뢰가 커져요.</p></div></div>' +
+          '<div class="privacy-box"><b>' + ICON.shield + '민감정보는 꼭 가려주세요</b><ul>' +
+            '<li>주민등록번호 뒷자리·상세주소는 모자이크나 스티커로 가린 뒤 올려주세요.</li>' +
+            '<li>확인 후 원본 서류는 보관하지 않고 즉시 파기하며, 사이트에는 ‘OO대 전공 인증됨’ 배지만 남습니다.</li>' +
+          '</ul></div>' +
+          '<div class="field" style="margin-top:20px"><label>인증 방법 <span style="font-weight:600;color:var(--muted);font-size:12px">(1가지만 선택)</span></label>' + verifyOptions('docs') + '</div>' +
+          '<div class="verify-panel" id="verify-panel">' + verifyPanel('docs') + '</div>' +
+          '<div class="form-actions"><button class="btn btn-primary btn-lg" type="submit">' + ICON.shield + '전공 인증 신청하기</button><button class="btn btn-ghost btn-lg" type="button" data-action="reg-skip">나중에 인증하고 먼저 등록 마치기</button></div>' +
+        '</form>' +
+        '<aside class="reg-aside">' + regProfilePreview(app, 'none') + '</aside>' +
+      '</div>';
+    scrollToEl(wrap.querySelector('.reg-done'));
+  }
+
+  function regNextSteps(pending) {
+    return '<div class="reg-later"><b>다음에 하실 일</b><p>· 새로 들어온 레슨 게시판에서 원하시는 레슨에 댓글로 레슨 가능한 요일·시간을 남겨주세요.<br>· 댓글에는 전화번호 등 개인정보를 남기지 마세요.<br>· 방문상담은 무료(약 15분)이고 레슨 횟수에 포함되지 않습니다.</p></div>' +
+      (pending ? '' : '<div class="reg-later"><b>전공 인증, 나중에 하셔도 돼요</b><p>이 페이지에서 ‘전공 인증 신청하기’ 버튼으로 언제든 다시 신청할 수 있습니다.</p></div>');
+  }
+
+  function renderRegisterFinish(app, state) {
+    regState.app = app;
+    const wrap = document.getElementById('register-wrap');
+    if (!wrap) return;
+    const pending = state === 'pending';
+    wrap.innerHTML = regBanner('done') +
+      '<div class="success-card">' +
+        '<div class="success-icon">' + ICON.checkCircle + '</div>' +
+        '<h2>' + (pending ? '전공 인증 신청까지 접수되었습니다' : '선생님 등록을 마쳤습니다') + '</h2>' +
+        '<p>' + (pending
+          ? '매니저가 인증 자료를 확인한 뒤 배지를 등록해 드립니다. 보통 1~2 영업일 걸려요.'
+          : '전공 인증은 나중에 언제든 신청할 수 있습니다. 지금은 등록된 프로필로 레슨을 지원해 보세요.') + '</p>' +
+        '<div class="success-meta">' +
+          '<span>접수번호 <b>' + esc(app.id) + '</b></span>' +
+          '<span>활동명 <b>' + esc(app.name) + '</b> · ' + esc(app.subject) + '</span>' +
+          '<span>레슨 가능지역 <b>' + esc(app.sido) + ' ' + esc(app.area || '') + '</b></span>' +
+          '<span>전공 인증 <b>' + (pending ? '검토 중' : '미신청 (나중에 가능)') + '</b></span>' +
+        '</div>' +
+        '<div style="display:flex;gap:8px;justify-content:center;margin-top:26px;flex-wrap:wrap">' +
+          '<a class="btn btn-primary" href="#/lessons">새로 들어온 레슨 보기</a>' +
+          '<a class="btn btn-ghost" href="#/teachers">선생님 목록 보기</a>' +
+          (pending ? '' : '<button class="btn btn-soft" type="button" data-action="reg-verify-later">' + ICON.badge + '전공 인증 신청하기</button>') +
+        '</div>' +
+      '</div>' +
+      '<div class="reg-layout" style="margin-top:16px">' +
+        '<div>' + regProfilePreview(app, pending ? 'pending' : 'none') + '</div>' +
+        '<aside class="reg-aside">' + regNextSteps(pending) + '</aside>' +
+      '</div>';
+    scrollToEl(wrap.querySelector('.success-card'));
   }
 
   /* ---------- validation & submit ---------- */
@@ -1451,25 +1601,54 @@
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
       toast('레슨 신청이 접수되었습니다.');
-    } else if (kind === 'teacher') {
-      const id = nextSeq('TR');
-      S.teacherApps.push(Object.assign({ id: id, at: today() }, data));
-      save();
-      const wrap = document.getElementById('register-wrap');
-      if (wrap) {
-        wrap.innerHTML = successView({
-          title: '선생님 등록 신청이 접수되었습니다',
-          desc: '제출하신 서류를 확인한 뒤 레슨 연결을 진행합니다. 새로 들어온 레슨 게시판에서 원하시는 레슨에 댓글로 지원해 주세요.',
-          meta: [
-            '<span>접수번호 <b>' + id + '</b></span>',
-            '<span>희망과목 <b>' + esc(data.subject1) + '</b> · 경력 ' + esc(data.career || '') + '</span>',
-            '<span>레슨 가능지역 <b>' + esc(data.sido || '') + ' ' + esc(data.area || '') + '</b></span>',
-          ],
-          actions: '<a class="btn btn-primary" href="#/lessons">새로 들어온 레슨 보기</a><a class="btn btn-ghost" href="#/guide/teacher">선생님안내</a>',
-        });
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else if (kind === 'teacher-quick') {
+      const isPhone = (data.contactType || 'phone') === 'phone';
+      const contact = String(data.contact || '').trim();
+      const cInput = form.querySelector('#tr-contact');
+      let cMsg = '';
+      if (isPhone && !/^[0-9()+\-\s]{8,20}$/.test(contact)) cMsg = '휴대폰 번호 형식을 확인해주세요. (예: 010-0000-0000)';
+      if (!isPhone && contact.length < 2) cMsg = '카카오톡 아이디를 확인해주세요.';
+      if (cMsg) {
+        if (cInput) {
+          setFieldError(cInput, true, cMsg);
+          cInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          cInput.focus({ preventScroll: true });
+        }
+        toast(cMsg);
+        return;
       }
-      toast('선생님 등록 신청이 접수되었습니다.');
+      const id = nextSeq('TR');
+      const rec = Object.assign({ id: id, at: today(), verified: '' }, data);
+      S.teacherApps.push(rec);
+      save();
+      renderRegisterStep2(rec);
+      toast('간편 등록이 완료되었습니다. 프로필이 등록됐어요.');
+    } else if (kind === 'teacher-verify') {
+      const app = regState.app;
+      if (!app) { toast('등록 정보를 찾지 못했습니다. 다시 등록해 주세요.'); return; }
+      const m = data.verifyMethod || 'docs';
+      const flag = (sel, msg) => {
+        const el = form.querySelector(sel);
+        if (el) {
+          setFieldError(el, true, msg);
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        toast(msg);
+      };
+      if (m === 'mail' && !/\.ac\.kr$/i.test(String(data.acmail || '').trim())) {
+        flag('#tr-acmail', '.ac.kr 학교 웹메일 주소를 입력해주세요.');
+        return;
+      }
+      if (m === 'link' && !/^https?:\/\//i.test(String(data.link || '').trim())) {
+        flag('#tr-link', 'http로 시작하는 링크를 입력해주세요.');
+        return;
+      }
+      app.verified = 'pending';
+      app.verifyMethod = m;
+      app.verifyAt = today();
+      save();
+      renderRegisterFinish(app, 'pending');
+      toast('전공 인증 신청이 접수되었습니다.');
     } else if (kind === 'contact') {
       const id = nextSeq('Q');
       S.inquiries.push(Object.assign({ id: id, at: today() }, data));
@@ -1529,12 +1708,29 @@
     handleSubmit(form);
   });
 
-  /* chip day toggling */
+  /* chip day toggling + 선생님 등록 위저드 */
   document.addEventListener('change', (e) => {
     const cb = e.target;
     if (cb.matches('input[type="checkbox"][name="days"]')) {
       const label = cb.closest('.chip');
       if (label) label.classList.toggle('active', cb.checked);
+    }
+    if (cb.matches('input[name="contactType"]')) {
+      const input = document.getElementById('tr-contact');
+      const help = document.querySelector('[data-role="contact-help"]');
+      const kakao = cb.value === 'kakao';
+      if (input) {
+        input.placeholder = kakao ? '카카오톡 아이디 (예: jenna_piano)' : '010-0000-0000';
+        input.setAttribute('inputmode', kakao ? 'text' : 'tel');
+        input.value = '';
+        setFieldError(input, false);
+      }
+      if (help) help.textContent = contactHelp(kakao ? 'kakao' : 'phone');
+    }
+    if (cb.matches('input[name="verifyMethod"]')) {
+      regState.method = cb.value;
+      const panel = document.getElementById('verify-panel');
+      if (panel) panel.innerHTML = verifyPanel(cb.value);
     }
   });
 
@@ -1570,7 +1766,7 @@
           '<div class="field"><label for="jn-pw">비밀번호' + req() + '</label><input class="input" id="jn-pw" name="joinPw" type="password" data-label="비밀번호" required placeholder="6~20자" minlength="6" /></div>' +
           '<div class="field"><label for="jn-phone">휴대폰 번호' + req() + '</label><input class="input" id="jn-phone" name="joinPhone" data-label="휴대폰 번호" required inputmode="tel" placeholder="010-0000-0000" /></div>' +
           '<div class="field" data-role="teacher-only" hidden><label for="jn-subject">희망과목</label><select class="input" id="jn-subject" name="joinSubject">' + instrumentOptions() + '</select>' +
-            '<p class="field-help">선생님 회원가입은 학력·경력 서류 확인이 필요합니다. 가입 후 선생님 등록을 완료해 주세요.</p></div>' +
+            '<p class="field-help">가입 후 선생님 등록(간편 등록)을 완료하면 프로필이 올라갑니다. 전공 인증은 나중에 선택하세요.</p></div>' +
           '<div class="agree-box"><label><input type="checkbox" name="agree" data-label="약관 동의" required />이용약관 및 개인정보 수집에 동의합니다.</label></div>' +
           '<div class="form-actions"><button class="btn btn-primary btn-block" type="submit">가입하기</button></div>' +
         '</form>' +
@@ -1613,6 +1809,12 @@
     }
     if (e.target.closest('[data-drawer-close]')) {
       closeDrawer();
+      return;
+    }
+    const sameLink = e.target.closest('a[href]');
+    if (sameLink && sameLink.getAttribute('href') === location.hash && /^#\/teacher-(register|join)$/.test(currentPath())) {
+      e.preventDefault();
+      render();
       return;
     }
     const el = e.target.closest('[data-action]');
@@ -1686,6 +1888,20 @@
         renderLessonList();
         document.querySelector('.pager') && document.querySelector('.pager').scrollIntoView({ behavior: 'smooth', block: 'center' });
         break;
+      case 'reg-skip':
+        if (regState.app) {
+          renderRegisterFinish(regState.app, 'skipped');
+          toast('등록을 마쳤습니다. 전공 인증은 나중에 하셔도 됩니다.');
+        }
+        break;
+      case 'reg-verify-later':
+        if (regState.app) renderRegisterStep2(regState.app);
+        break;
+      case 'reg-resume': {
+        const rec = (S.teacherApps || []).filter((a) => a.id === el.dataset.id)[0];
+        if (rec) renderRegisterStep2(rec); else toast('등록 정보를 찾지 못했습니다.');
+        break;
+      }
       default: break;
     }
   });
@@ -1725,7 +1941,7 @@
     if (path === '#/promise') return pagePromise();
     if (path === '#/terms') return pageTerms();
     if (path === '#/request') return pageRequest();
-    if (path === '#/teacher-register') return pageTeacherRegister();
+    if (path === '#/teacher-register' || path === '#/teacher-join') return pageTeacherRegister();
     if (path === '#/lessons') return pageLessons();
     const lm = path.match(/^#\/lesson\/(\d+)$/);
     if (lm) return pageLessonDetail(lm[1]);
