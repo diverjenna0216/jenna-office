@@ -859,6 +859,7 @@
             '<dt>학생</dt><dd>' + esc(l.age) + '</dd>' +
             '<dt>지원 댓글</dt><dd>' + num(total) + '건</dd>' +
           '</dl>' +
+          (l.note ? '<div class="lesson-note"><b>신청자가 남긴 요청사항</b><p>' + esc(l.note) + '</p></div>' : '') +
           '<div class="callout" style="margin-top:18px">레슨 상세 요청사항(희망 요일·시간·성향)은 매니저가 확인 후 조건에 맞는 선생님께 안내합니다. 개인정보 보호를 위해 학생의 연락처는 공개되지 않습니다.</div>' +
           '<div class="thread">' +
             '<h3 style="font-size:15px;font-weight:800">선생님 지원 댓글</h3>' + thread + '</div>' +

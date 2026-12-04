@@ -588,6 +588,11 @@ textarea.input{height:auto;min-height:120px;padding:12px 14px;line-height:1.65;r
 .kv dt{color:var(--muted);font-weight:600}
 .kv dd{color:var(--ink-2)}
 
+/* 레슨 상세 — 신청자가 남긴 요청사항 (2023~2025 공백 보완 예시 글에서 표시) */
+.lesson-note{margin-top:14px;border:1px solid var(--line);border-radius:14px;background:#fcfaff;padding:14px 16px}
+.lesson-note b{display:block;font-size:12px;font-weight:700;color:var(--violet-700);letter-spacing:.02em}
+.lesson-note p{font-size:13.5px;color:var(--ink-2);line-height:1.75;margin-top:6px;word-break:keep-all}
+
 /* thread */
 .thread{margin-top:18px}
 .thread-item{display:flex;gap:10px;padding:12px 0;border-top:1px solid var(--line)}
