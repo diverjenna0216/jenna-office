@@ -645,7 +645,7 @@
             '<a class="btn btn-ghost" href="#/lessons">새로 들어온 레슨' + ICON.arrow + '</a>' +
           '</div>' +
           '<div class="prose" style="margin-top:26px"><h3 style="font-size:16px;font-weight:800;margin-bottom:8px">등록 전 확인해주세요</h3>' +
-            '<p>· 등록은 활동명·연락처·과목·가능 지역·한 줄 소개만으로 1분 만에 끝납니다. 주민등록번호·상세주소·증명서는 처음부터 요구하지 않습니다.</p>' +
+            '<p>· 등록은 활동명·휴대폰 번호·카카오톡 아이디·과목·가능 지역·자기소개만으로 1분 만에 끝납니다. 주민등록번호·상세주소·증명서는 처음부터 요구하지 않습니다.</p>' +
             '<p>· 프로필에 ‘전공 인증’ 배지를 받고 싶을 때만, 졸업·재학증명서 사진 / 대학교 웹메일(.ac.kr) / 연주·레슨 영상 링크 / 카카오톡 채널 중 한 가지로 선택 인증하세요. 서류 사진은 주민등록번호 뒷자리·상세주소를 가려서 올려주세요.</p>' +
             '<p>· 무료방문 상담 시 학생증(재학증명서) 또는 졸업증명서를 학부모님께 보여드려야 하며, 방문상담은 레슨 횟수에 포함되지 않습니다.</p>' +
             '<p>· 첫 레슨 후 이용후기 게시판에 양식에 맞춰 글을 작성하고, 개인정보 보호를 위해 비밀글로 남겨 주세요.</p>' +
@@ -1483,12 +1483,6 @@
     return { title: '선생님 등록 — 레슨나라', html: html };
   }
 
-  function contactHelp(type) {
-    return type === 'kakao'
-      ? '카카오톡 1:1 채팅으로 안내드려요. 아이디는 사이트에 공개되지 않습니다.'
-      : '레슨 연결 안내에만 사용하고, 사이트에는 공개되지 않아요.';
-  }
-
   function teacherQuickForm() {
     return '<form class="form-card" data-form="teacher-quick" novalidate>' +
       '<div class="reg-card-head">' +
@@ -1504,11 +1498,10 @@
         '<div class="field"><label for="tr-name">활동명 (또는 이름)' + req() + '</label><input class="input" id="tr-name" name="name" data-label="활동명" required placeholder="예: 김하늘" /><span class="err">활동명을 입력해주세요.</span><p class="field-help" data-role="name-mask">공개 프로필에는 ‘최OO’ 선생님처럼 마스킹되어 표시됩니다.</p></div>' +
         '<div class="field"><label for="tr-subject">레슨 과목' + req() + '</label><select class="input" id="tr-subject" name="subject" data-label="레슨 과목" required>' + instrumentOptions() + '</select><span class="err">레슨 과목을 선택해주세요.</span></div>' +
       '</div>' +
-      '<div class="field"><label>연락 방법' + req() + '</label><div class="check-row">' +
-        '<label class="check"><input type="radio" name="contactType" value="phone" data-label="연락 방법" required checked />휴대폰 번호</label>' +
-        '<label class="check"><input type="radio" name="contactType" value="kakao" />카카오톡 ID</label>' +
-      '</div><span class="err">연락 방법을 선택해주세요.</span></div>' +
-      '<div class="field"><label for="tr-contact">연락처' + req() + '</label><input class="input" id="tr-contact" name="contact" data-label="연락처" required inputmode="tel" placeholder="010-0000-0000" /><span class="err">연락처를 입력해주세요.</span><p class="field-help" data-role="contact-help">' + contactHelp('phone') + '</p></div>' +
+      '<div class="grid-2">' +
+        '<div class="field"><label for="tr-phone">휴대폰 번호' + req() + '</label><input class="input" id="tr-phone" name="phone" data-label="휴대폰 번호" required inputmode="tel" autocomplete="tel" placeholder="010-0000-0000" /><span class="err">휴대폰 번호를 확인해주세요. (예: 010-0000-0000)</span><p class="field-help">레슨 연결 안내에만 사용하고, 사이트에는 공개되지 않아요.</p></div>' +
+        '<div class="field"><label for="tr-kakao">카카오톡 아이디' + req() + '</label><input class="input" id="tr-kakao" name="kakaoId" data-label="카카오톡 아이디" required placeholder="예: jenna_piano" /><span class="err">카카오톡 아이디를 입력해주세요.</span><p class="field-help"><strong>레슨안내 및 소통 시 필요</strong> · 사이트에는 공개되지 않아요.</p></div>' +
+      '</div>' +
       '<div class="field" id="reg-area-field">' +
         '<label>방문 레슨 가능 지역' + req() + '</label>' +
         '<p class="field-help" style="margin:-2px 0 10px">거주지 주소가 아닌 <strong>방문 레슨이 가능한 구·군</strong>만 선택해 주세요. 이름도 ‘최OO’으로 마스킹되어 노출됩니다.</p>' +
@@ -1516,7 +1509,7 @@
         '<input type="hidden" name="areas" id="tr-areas" value="" />' +
         '<span class="err">방문 레슨 가능 지역을 하나 이상 선택해주세요.</span>' +
       '</div>' +
-      '<div class="field"><label for="tr-intro">한 줄 소개 · 경력 요약' + req() + '</label><textarea class="input" id="tr-intro" name="intro" data-label="한 줄 소개" required maxlength="120" rows="3" placeholder="예: 00대학교 피아노 전공, 초등 방문레슨 5년 했습니다."></textarea><span class="err">한 줄 소개를 입력해주세요.</span><p class="field-help">전공·경력·레슨 스타일 중 보여주고 싶은 것을 한 줄로 적어주세요. (120자 이내)</p></div>' +
+      '<div class="field"><label for="tr-intro">자기소개 · 경력 사항' + req() + '</label><textarea class="input reg-intro" id="tr-intro" name="intro" data-label="자기소개" required maxlength="500" rows="7" placeholder="- ㅇㅇ예중, ㅇㅇ예고 피아노전공 졸업&#10;- ㅇㅇ대학교 ㅇㅇ학과 피아노전공&#10;- ㅇㅇㅇ대학원 ㅇㅇ과 ㅇㅇㅇ 전공&#10;- 레슨경력 6년이상&#10;등의 본인을 어필 할 수 있는 자격증 및 경력사항 입력"></textarea><span class="err">자기소개를 입력해주세요.</span><p class="field-help">전공·경력·자격증·레슨 스타일을 줄을 나눠 편하게 적어주세요. (500자 이내)</p></div>' +
       '<div class="agree-box"><label><input type="checkbox" name="agree" data-label="최소 정보 수집 동의" required />프로필 등록을 위한 최소 정보(활동명·연락처·과목·지역·소개) 수집에 동의합니다.</label><span class="err">최소 정보 수집에 동의해주세요.</span><p class="field-help" style="margin:8px 0 0 27px">수집한 정보는 레슨 연결 목적으로만 사용합니다. 이 화면은 리뉴얼 시연용으로 실제 서버 전송 없이 이 기기에만 저장됩니다.</p></div>' +
       '<div class="form-actions"><button class="btn btn-primary btn-lg" type="submit">' + ICON.check + '간편 등록 완료하기</button><a class="btn btn-ghost btn-lg" href="#/guide/teacher">선생님안내 보기</a></div>' +
       '<p class="reg-note">' + ICON.shield + '<span>주민등록번호·상세주소·증명서는 이 단계에서 받지 않습니다. 전공 인증을 신청할 때만, 그것도 민감정보를 가린 사진으로 받아요.</span></p>' +
@@ -1591,7 +1584,6 @@
     regState.method = 'docs';
     const wrap = document.getElementById('register-wrap');
     if (!wrap) return;
-    const contactLabel = app.contactType === 'kakao' ? '카카오톡 ID' : '연락처';
     wrap.innerHTML = regBanner(2) +
       '<div class="reg-done">' +
         '<span class="reg-done-ic">' + ICON.checkCircle + '</span>' +
@@ -1601,7 +1593,8 @@
             '<span><b>공개 표시명</b>' + esc(D.maskName(app.name)) + '</span>' +
             '<span><b>과목</b>' + esc(app.subject) + '</span>' +
             '<span><b>레슨 가능</b>' + esc(groupsLabel(appAreaGroups(app))) + '</span>' +
-            '<span><b>' + contactLabel + '</b>' + esc(app.contact) + '</span>' +
+            '<span><b>휴대폰 번호</b>' + esc(app.phone || app.contact || '') + '</span>' +
+            '<span><b>카카오톡 아이디</b>' + esc(app.kakaoId || '') + '</span>' +
           '</div>' +
         '</div>' +
       '</div>' +
@@ -1775,17 +1768,36 @@
       }
       toast('레슨 신청이 접수되었습니다.');
     } else if (kind === 'teacher-quick') {
-      const isPhone = (data.contactType || 'phone') === 'phone';
-      const contact = String(data.contact || '').trim();
-      const cInput = form.querySelector('#tr-contact');
-      let cMsg = '';
-      if (isPhone && !/^[0-9()+\-\s]{8,20}$/.test(contact)) cMsg = '휴대폰 번호 형식을 확인해주세요. (예: 010-0000-0000)';
-      if (!isPhone && contact.length < 2) cMsg = '카카오톡 아이디를 확인해주세요.';
-      if (cMsg) {
-        if (cInput) {
-          setFieldError(cInput, true, cMsg);
-          cInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          cInput.focus({ preventScroll: true });
+      const phone = String(data.phone || '').trim();
+      const kakaoId = String(data.kakaoId || '').trim();
+      const pInput = form.querySelector('#tr-phone');
+      const kInput = form.querySelector('#tr-kakao');
+      const phoneDigits = phone.replace(/[\s()\-]/g, '');
+      if (phone && !/^0\d{8,10}$/.test(phoneDigits) && !/^\+82\d{8,10}$/.test(phoneDigits)) {
+        const cMsg = '휴대폰 번호 형식을 확인해주세요. (예: 010-0000-0000)';
+        if (pInput) {
+          setFieldError(pInput, true, cMsg);
+          pInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          pInput.focus({ preventScroll: true });
+        }
+        toast(cMsg);
+        return;
+      }
+      if (!kakaoId) {
+        const cMsg = '카카오톡 아이디를 입력해주세요. 레슨안내 및 소통 시 필요해요.';
+        if (kInput) {
+          setFieldError(kInput, true, cMsg);
+          kInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          kInput.focus({ preventScroll: true });
+        }
+        toast(cMsg);
+        return;
+      }
+      if (/\s/.test(kakaoId) || kakaoId.length < 2) {
+        const cMsg = '카카오톡 아이디를 정확히 입력해주세요. (공백 없이 2자 이상)';
+        if (kInput) {
+          setFieldError(kInput, true, cMsg);
+          kInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }
         toast(cMsg);
         return;
@@ -1800,6 +1812,10 @@
       }
       const id = nextSeq('TR');
       const rec = Object.assign({ id: id, at: today(), verified: '' }, data, {
+        phone: phone,
+        kakaoId: kakaoId,
+        contactType: 'phone',
+        contact: phone,
         areas: areaSel,
         areaGroups: areaSel.map((a) => ({ sido: a.sido, gus: a.gu ? [a.gu] : [] })),
         sido: areaSel[0].sido,
@@ -1910,18 +1926,6 @@
     if (cb.matches('input[type="checkbox"][name="days"]')) {
       const label = cb.closest('.chip');
       if (label) label.classList.toggle('active', cb.checked);
-    }
-    if (cb.matches('input[name="contactType"]')) {
-      const input = document.getElementById('tr-contact');
-      const help = document.querySelector('[data-role="contact-help"]');
-      const kakao = cb.value === 'kakao';
-      if (input) {
-        input.placeholder = kakao ? '카카오톡 아이디 (예: jenna_piano)' : '010-0000-0000';
-        input.setAttribute('inputmode', kakao ? 'text' : 'tel');
-        input.value = '';
-        setFieldError(input, false);
-      }
-      if (help) help.textContent = contactHelp(kakao ? 'kakao' : 'phone');
     }
     if (cb.matches('input[name="verifyMethod"]')) {
       regState.method = cb.value;
