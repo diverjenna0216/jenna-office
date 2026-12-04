@@ -1622,7 +1622,6 @@
       S.teacherApps.push(rec);
       save();
       renderRegisterStep2(rec);
-      toast('간편 등록이 완료되었습니다. 프로필이 등록됐어요.');
     } else if (kind === 'teacher-verify') {
       const app = regState.app;
       if (!app) { toast('등록 정보를 찾지 못했습니다. 다시 등록해 주세요.'); return; }
@@ -1648,7 +1647,6 @@
       app.verifyAt = today();
       save();
       renderRegisterFinish(app, 'pending');
-      toast('전공 인증 신청이 접수되었습니다.');
     } else if (kind === 'contact') {
       const id = nextSeq('Q');
       S.inquiries.push(Object.assign({ id: id, at: today() }, data));
@@ -1889,10 +1887,7 @@
         document.querySelector('.pager') && document.querySelector('.pager').scrollIntoView({ behavior: 'smooth', block: 'center' });
         break;
       case 'reg-skip':
-        if (regState.app) {
-          renderRegisterFinish(regState.app, 'skipped');
-          toast('등록을 마쳤습니다. 전공 인증은 나중에 하셔도 됩니다.');
-        }
+        if (regState.app) renderRegisterFinish(regState.app, 'skipped');
         break;
       case 'reg-verify-later':
         if (regState.app) renderRegisterStep2(regState.app);
