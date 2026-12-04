@@ -81,7 +81,10 @@ window.LNAdmin = (function () {
   }
   async function apiGet(table, params) {
     const res = await authFetch('/rest/v1/' + table + (params.length ? '?' + params.join('&') : ''), { headers: { Prefer: 'count=exact' } });
-    if (!res.ok) throw new Error('조회 실패 (HTTP ' + res.status + ')');
+    if (!res.ok) {
+      if (res.status === 401) sessionExpired();
+      throw new Error('조회 실패 (HTTP ' + res.status + ')');
+    }
     const rows = await res.json();
     const cr = res.headers.get('content-range') || '';
     const m = cr.match(/\/(\d+|\*)$/);
@@ -93,8 +96,18 @@ window.LNAdmin = (function () {
       headers: { 'Content-Type': 'application/json', Prefer: 'return=representation' },
       body: JSON.stringify(body),
     });
-    if (!res.ok) throw new Error('저장 실패 (HTTP ' + res.status + ')');
+    if (!res.ok) {
+      if (res.status === 401) sessionExpired();
+      throw new Error('저장 실패 (HTTP ' + res.status + ')');
+    }
     return res.json();
+  }
+
+  function sessionExpired() {
+    session = null;
+    clearSession();
+    state.error = '로그인 세션이 만료되었습니다. 다시 로그인해 주세요.';
+    renderRoot();
   }
   async function apiRpc(fn, args) {
     const res = await authFetch('/rest/v1/rpc/' + fn, {
