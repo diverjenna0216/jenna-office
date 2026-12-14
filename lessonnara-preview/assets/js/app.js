@@ -197,7 +197,9 @@
     const auth = '';
 
     headerEl.innerHTML =
-      (PREVIEW ? '<div class="preview-note"><b>' + esc(T('디자인 프리뷰')) + '</b> · ' + esc(T('이 화면은 디자인 시안입니다. 실제 접수·저장은 되지 않습니다.')) + '</div>' : '') +
+      (PREVIEW ? '<div class="preview-note"><b>' + esc(T('디자인 프리뷰')) + '</b>' +
+        '<span class="pn-long"> · ' + esc(T('이 화면은 디자인 시안입니다. 실제 접수·저장은 되지 않습니다.')) + '</span>' +
+        '<span class="pn-short"> · ' + esc(T('실제 접수·저장 없음')) + '</span></div>' : '') +
       '<header class="site-header"><div class="container header-inner">' +
         '<a class="logo" href="#/home" aria-label="' + esc(T('레슨나라 홈')) + '">' +
           '<span class="logo-mark">' + ICON.note + '</span>' +
@@ -538,12 +540,11 @@
           '<p class="ed-eyebrow">' + esc(T('OUR TEACHERS')) + '</p>' +
           '<h2>' + esc(T('함께하는 전공 선생님')) + '</h2>' +
           '<p class="ed-sub">' + esc(T('전공과 교육 경력을 깐깐히 검증한 선생님과 함께합니다.')) + '</p></div>' +
-          '<a class="arrow-link" href="#/teachers">' + esc(T('전체 선생님')) + ICON.arrow + '</a></div>' +
-        '<div style="display:flex;justify-content:flex-end;align-items:center;gap:12px;margin-bottom:20px;flex-wrap:wrap">' +
-          '<span class="pill pill-verified">' + ICON.badge + esc(T('전공 인증 배지 운영')) + '</span>' +
-        '</div>' +
+          '<div class="ed-head-side">' +
+            '<span class="pill pill-verified">' + ICON.badge + esc(T('전공 인증 배지 운영')) + '</span>' +
+            '<a class="arrow-link" href="#/teachers">' + esc(T('전체 선생님')) + ICON.arrow + '</a>' +
+          '</div></div>' +
         '<div class="teacher-grid" id="home-teachers"><div class="list-loading" style="grid-column:1/-1">' + esc(T('선생님 프로필을 불러오는 중…')) + '</div></div>' +
-        '<div class="ed-more"><a class="arrow-link" href="#/teachers">' + esc(T('전체 선생님')) + ICON.arrow + '</a></div>' +
       '</div></section>';
 
     /* 2026-12-05 제이(@jei338) 요청 — 홈 '왜 레슨나라인가요' 섹션은 노출하지 않는다.
@@ -590,11 +591,6 @@
        #/home 안 같은 자리(.cta-slot[data-rq-mount="inline"])에서 2·3단계로 이어진다. */
     const cta =
       '<section class="benefit-band"><div class="container benefit-grid">' +
-        '<div class="benefit-form-card">' +
-          '<h2>' + esc(T('레슨을 요청해 주세요')) + '</h2>' +
-          '<p class="form-sub">' + esc(T('전담 매니저가 확인 후 연락드립니다.')) + '</p>' +
-          '<div class="cta-slot" data-rq-mount="inline">' + homeRequestStart() + '</div>' +
-        '</div>' +
         '<div class="benefit-card">' +
           '<p class="benefit-kicker">' + esc(T('12월 개편 기념')) + '</p>' +
           '<h2 class="benefit-title">' + esc(T('12월 개편 혜택')) + '</h2>' +
@@ -605,6 +601,11 @@
             '<li><span class="bi">' + ICON.badge + '</span><span><b>' + esc(T('선생님 등록 수수료 50% → 40%')) + '</b><em>' + esc(T('12월 내 등록·인증 완료 시')) + '</em></span></li>' +
           '</ul>' +
           '<p class="benefit-period">' + esc(T('이벤트 기간')) + ' · 2026.12.1 – 12.31</p>' +
+        '</div>' +
+        '<div class="benefit-form-card">' +
+          '<h2>' + esc(T('레슨을 요청해 주세요')) + '</h2>' +
+          '<p class="form-sub">' + esc(T('전담 매니저가 확인 후 연락드립니다.')) + '</p>' +
+          '<div class="cta-slot" data-rq-mount="inline">' + homeRequestStart() + '</div>' +
         '</div>' +
       '</div></section>';
 

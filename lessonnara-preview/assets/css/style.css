@@ -2000,7 +2000,7 @@ body{letter-spacing:-.003em;color:var(--ink)}
 .hero-ed-cta{display:flex;flex-wrap:wrap;gap:10px;margin-top:34px}
 .hero-ed-media{position:relative}
 .hero-ed-img{
-  width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:14px;
+  width:100%;height:auto;aspect-ratio:1/1;object-fit:cover;border-radius:14px;
   box-shadow:0 20px 50px -28px rgba(36,32,30,.35);background:var(--cream-2);
 }
 
@@ -2027,6 +2027,7 @@ body{letter-spacing:-.003em;color:var(--ink)}
 .ed-head h2{margin-top:12px;font-size:clamp(23px,2.6vw,31px);font-weight:700;letter-spacing:-.045em;color:var(--charcoal);line-height:1.3}
 .ed-sub{margin-top:10px;font-size:13.8px;line-height:1.7;color:#7D756C}
 .ed-more{margin-top:26px;display:flex;justify-content:flex-end}
+.ed-head-side{display:flex;flex-direction:column;align-items:flex-end;gap:14px}
 .ed-head-row{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;flex-wrap:wrap}
 .arrow-link{display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:600;color:var(--charcoal);letter-spacing:-.01em}
 .arrow-link svg{width:15px;height:15px;transition:transform .16s}
@@ -2094,6 +2095,7 @@ body{letter-spacing:-.003em;color:var(--ink)}
 /* 흰 카드 위 1단계 폼 — 어두운 배너용 색을 크림/차콜로 바꾼다 */
 .cta-form{gap:14px;max-width:none;flex:none}
 .cta-fields{grid-template-columns:1fr 1fr;gap:12px}
+.benefit-form-card .cta-field:first-child{grid-column:1/-1}
 .cta-label{font-size:12px;font-weight:600;color:#6E675F;letter-spacing:-.005em}
 .cta-req{color:#B08968}
 .cta-input{height:48px;border:1px solid var(--line-2);border-radius:10px;background:#fff;color:var(--charcoal);font-size:14px}
@@ -2134,6 +2136,7 @@ select.cta-input{background-position:right 12px center}
   font-size:12px;color:#8A7C68;letter-spacing:-.005em;
 }
 .preview-note b{font-weight:600;color:#6E6357}
+.preview-note .pn-short{display:none}
 
 /* 영문 화면 안내 띠 */
 .lang-scope-note{
@@ -2167,11 +2170,14 @@ select.cta-input{background-position:right 12px center}
   .hero-ed{grid-template-columns:minmax(0,1fr) minmax(0,.92fr);gap:36px}
   .promise-item{padding:32px 24px}
   .benefit-grid{grid-template-columns:1fr}
-  .benefit-card{order:2}
-  .benefit-form-card{order:1}
 }
 @media(max-width:860px){
-  .header-inner{height:66px;gap:14px}
+  .header-inner{height:64px;gap:10px}
+  .header-actions .header-request{display:none}
+  .header-actions{gap:8px}
+  .preview-note{padding:8px 16px;font-size:11px;justify-content:center}
+  .preview-note .pn-long{display:none}
+  .preview-note .pn-short{display:inline}
   .main-nav{display:none}
   .logo-text b{font-size:19px}
   .logo-mark{width:30px;height:30px;border-radius:8px}
