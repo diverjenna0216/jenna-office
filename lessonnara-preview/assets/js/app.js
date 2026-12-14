@@ -555,7 +555,7 @@
        공지는 상단 메뉴·전체 메뉴·푸터의 `#/notices`로 들어갔을 때만 보인다.
        다시 홈에 보이게 하려면 아래 원본을 주석에서 풀어 noticeSection 을 html 에 넣으면 된다.
     const noticeSection =
-      '<section class="section tight" style="background:#f8f5ff"><div class="container">' +
+      '<section class="section tight" style="background:#fbfaf9"><div class="container">' +
         '<div class="section-head"><div class="head-text"><span class="eyebrow">공지사항</span><h2>레슨나라 소식</h2></div>' +
         '<a class="link-more" href="#/notices">공지 전체보기' + ICON.arrow + '</a></div>' +
         '<div class="notice-list">' + notices.map((n) => (
@@ -725,7 +725,7 @@
             '<option value="m4">월 4회</option><option value="m8">월 8회</option><option value="consult">월 8회 이상 (협의)</option>' +
           '</select></div>' +
         '</div>' +
-        '<div id="calc-result" style="margin-top:18px;background:var(--violet-50);border:1px solid #e8e0ff;border-radius:14px;padding:18px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">' +
+        '<div id="calc-result" style="margin-top:18px;background:var(--violet-50);border:1px solid #f3f0ec;border-radius:14px;padding:18px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">' +
           '<div><span style="font-size:12.5px;color:var(--muted);display:block">예상 월 레슨비</span><b id="calc-price" style="font-size:24px;font-weight:800;letter-spacing:-.04em;color:var(--violet-800)">' + esc(first.rows[0].m4) + '</b></div>' +
           '<span class="pill pill-mint">학부모 수수료 0원</span>' +
         '</div>' +
@@ -1764,7 +1764,7 @@
     const icons = [ICON.spark, ICON.users, ICON.doc, ICON.checkCircle, ICON.map];
     const html = pageHead('지사개설안내', '레슨나라와 함께 지사를 운영하실 분을 모십니다. 별도 사무실 없이도 시작할 수 있습니다.', [['고객지원'], ['지사개설안내']]) +
       '<div class="page-body"><div class="container">' +
-        '<div class="card" style="padding:clamp(24px,4vw,40px);background:linear-gradient(140deg,#f7f4ff,#efe9ff);border-color:#e7ddff">' +
+        '<div class="card" style="padding:clamp(24px,4vw,40px);background:linear-gradient(140deg,#fbfaf8,#f6f4f2);border-color:#f2eeea">' +
           '<span class="eyebrow">Franchise</span>' +
           '<h2 style="font-size:clamp(23px,3vw,32px);font-weight:800;letter-spacing:-.04em;margin-top:10px;line-height:1.35">지사 운영으로<br>안정적인 수익을 만들어 가세요</h2>' +
           '<p style="color:var(--ink-2);font-size:15px;margin-top:12px;max-width:640px">레슨나라는 차별화된 콘텐츠로 학생과 선생님 모두 만족할 수 있는 시스템을 갖추고 있습니다.</p>' +
@@ -1844,8 +1844,8 @@
   function pageMusicchef() {
     const html = pageHead('뮤직쉐프', '어린이집·유치원 음악방문수업 교사를 모집합니다.', [['레슨나라'], ['뮤직쉐프']]) +
       '<div class="page-body"><div class="container">' +
-        '<div class="card" style="padding:clamp(24px,4vw,44px);background:linear-gradient(140deg,#f4f8ff,#eaf1ff);border-color:#dfe9ff">' +
-          '<span class="eyebrow" style="color:#2563eb">Music Chef</span>' +
+        '<div class="card" style="padding:clamp(24px,4vw,44px);background:linear-gradient(140deg,#fbfaf8,#f7f5f2);border-color:#f3efeb">' +
+          '<span class="eyebrow" style="color:#a28a6e">Music Chef</span>' +
           '<h2 style="font-size:clamp(24px,3vw,34px);font-weight:800;letter-spacing:-.04em;margin-top:10px;line-height:1.3">어린이집·유치원<br>음악방문수업 교사를 모집합니다</h2>' +
           '<p style="color:var(--ink-2);font-size:15px;margin-top:12px;max-width:640px">아이들과 음악으로 만나는 일, 레슨나라 뮤직쉐프에서 시작해 보세요. 음악 전공자·경력자 모두 지원할 수 있습니다.</p>' +
           '<div class="feature-list" style="margin-top:24px;max-width:720px">' +
