@@ -1,0 +1,4817 @@
+/* =========================================================
+   레슨나라 — 관리자 모드(#/admin)
+   - 이 파일에는 비밀 키(service_role)를 절대 넣지 않습니다.
+   - 로그인은 Supabase Auth(이메일+비밀번호)로 받고, 받은 액세스 토큰으로
+     RLS 정책(is_lessonnara_admin)이 허용한 테이블만 조회·수정합니다.
+   ========================================================= */
+window.LNAdmin = (function () {
+  'use strict';
+
+  const API = window.LNApi;
+  const KEY = 'ln_admin_session_v1';
+  const PAGE = 20;
+  /* 2026-12-06: 방문상담 예치금 폐지 — 매칭 확정(연락처 연결)이 곧 ‘방문상담 예정’이라
+     ‘예치금 대기’ 단계를 파이프라인에서 뺐다. (기존 데이터 호환: 남아 있는 값은 ‘방문상담 예정’으로 표기) */
+  const STAGES = ['신규문의', '상담완료', '선생님 응답대기', '학부모 선택대기', '방문상담 예정', '첫수업/정산대기', '완료'];
+  /* 2026-12-09 제이(@jei338) 요청: 화면에 보이는 이름만 짧게 — ‘선생님 응답대기’→‘응답대기’, ‘학부모 선택대기’→‘선택대기’.
+     DB(t_board.bd_stage)의 값·CHECK 제약·RPC(ln_lesson_apply·ln_respond·ln_admin_stage)는 원문 그대로 두고,
+     렌더링할 때만 stageText()가 줄인다. 저장·필터·자동 전환·<option value>는 모두 원문 문자열을 쓴다. */
+  const STAGE_SHORT = { '선생님 응답대기': '응답대기', '학부모 선택대기': '선택대기' };
+  const stageText = (s) => STAGE_SHORT[s] || (s === '예치금 대기' ? '방문상담 예정' : s);
+  /* 파이프라인 순서(STAGES)와 별개로, 목록·상세에서 고를 수 있는 상태에는 ‘취소’를 더한다.
+     (매칭 자동 전환의 ‘다음 단계’는 STAGES 순서만 쓰므로 취소가 끼어들지 않는다) */
+  const CANCEL = '취소';
+  const STATUS = STAGES.concat([CANCEL]);
+  const MEMBER_DETAIL_SELECT = 'm_user_no,m_user_id,m_name,m_sex,m_cell_1,m_cell_2,m_cell_3,m_kakao_id,m_email,m_addr_1,m_addr_2,m_post_1,m_visit_date,m_access_date,m_birth_year,m_birth_month,m_birth_day,m_birth_op,m_school_grade,m_grade_base_year,m_photo_path,m_legacy_school_path,m_lesson_yn,m_teacher_type,m_subject_1,m_subject_kind_1,m_subject_2,m_subject_kind_2,m_instrument_name,m_career,m_school_1,m_school_2,m_school_3,m_major_1,m_major_2,m_major_3,m_graduation_1,m_edu_etc,m_introduction,m_etc,m_lesson_student,m_lesson_style,m_hope_place,m_sido_1,m_sigungu_1,m_verified,m_sigungu_2,m_sigungu_3,m_lesson_addr,m_status,m_lesson_days,m_verify_status,m_verify_method,m_verify_note,m_verify_at,m_profile_updated_at,m_referrer_name,m_referrer_major,m_referrer_phone,m_verify_photo_path,m_admin_memo,m_extra_instruments';
+  const STATUS_CLASS = {
+    '신규문의': 'wait', '상담완료': 'ing', '선생님 응답대기': 'ing', '학부모 선택대기': 'ing',
+    '방문상담 예정': 'hold', '첫수업/정산대기': 'done', '완료': 'done',
+    '취소': 'cancel',
+  };
+
+  const esc = (s) => String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const num = (n) => Number(n || 0).toLocaleString('ko-KR');
+  const dash = (v) => (v == null || String(v).trim() === '' ? '-' : String(v));
+  /* 학력 표기: ‘없음·x·-·.’ 같은 이관 빈값은 ‘-’로 */
+  const cleanDash = (v) => {
+    const s = (API.eduClean ? API.eduClean(v) : String(v == null ? '' : v).trim());
+    return s ? s : '-';
+  };
+  const dateOf = (v) => (v ? String(v).slice(0, 10) : '-');
+  /* 본인확인 잠금 안내용 — 한국 시간 월.일 시:분 */
+  const kstDateTime = (v) => {
+    if (!v) return '-';
+    const d = new Date(v);
+    if (isNaN(d.getTime())) return String(v).slice(0, 16);
+    try {
+      return d.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+    } catch (e) { return String(v).slice(0, 16); }
+  };
+  const clean = (v) => String(v == null ? '' : v).replace(/[(),*"\\%]/g, ' ').replace(/\s+/g, ' ').trim();
+  const enc = (v) => encodeURIComponent(v);
+
+  /* ---------- 생년월일 · 나이 (관리자 화면 전용 표기) ----------
+     생년월일은 선생님 본인·관리자만 보고, 공개 화면·학부모 전달 문구에는 내보내지 않는다.
+     - 연·월·일이 모두 있으면 생일이 지났는지까지 반영한 만 나이
+     - 월까지만 있으면 그 달 안에서 생일이 지날 수 있어 범위(예: 만 32~33세)
+     - 연도만 있는 이관 선생님도 연도 기준 범위로 자연스럽게 표기 */
+  function kstToday() {
+    const n = new Date();
+    const k = new Date(n.getTime() + (n.getTimezoneOffset() + 540) * 60000);
+    return { y: k.getFullYear(), m: k.getMonth() + 1, d: k.getDate() };
+  }
+  const birthNum = (v) => {
+    const n = Number(String(v == null ? '' : v).replace(/[^0-9]/g, ''));
+    return n > 0 ? n : 0;
+  };
+  function birthInfo(y0, m0, d0) {
+    const y = birthNum(y0), m = birthNum(m0), d = birthNum(d0);
+    if (!y) return { date: '', age: null, text: '', full: false };
+    const t = kstToday();
+    if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      const passed = (t.m > m) || (t.m === m && t.d >= d);
+      const age = Math.max(t.y - y - (passed ? 0 : 1), 0);
+      return {
+        date: y + '-' + ('0' + m).slice(-2) + '-' + ('0' + d).slice(-2),
+        age: age, text: '만 ' + age + '세', full: true,
+      };
+    }
+    const hi = Math.max(t.y - y, 0);
+    const lo = Math.max(hi - 1, 0);
+    return {
+      date: m ? (y + '-' + ('0' + m).slice(-2)) : (y + '년생'),
+      age: null, text: '만 ' + lo + '~' + hi + '세', full: false,
+    };
+  }
+  /* m_birth_* 컬럼이 있는 행 */
+  function birthOf(r) { return birthInfo(r && r.m_birth_year, r && r.m_birth_month, r && r.m_birth_day); }
+  /* RPC 후보 객체(birth_year …) */
+  function birthOfCand(c) { return birthInfo(c && c.birth_year, c && c.birth_month, c && c.birth_day); }
+  const birthLine = (b) => (b && b.date ? b.date + ' (' + b.text + ')' : '');
+  function birthYearOptions() {
+    const t = kstToday();
+    const out = [];
+    for (let y = t.y; y >= 1930; y--) out.push(y);
+    return out;
+  }
+  const dayOptionsHtml = (max, cur) => '<option value="">일</option>' +
+    Array.from({ length: max }, (_, i) => '<option value="' + (i + 1) + '"' + (Number(cur) === i + 1 ? ' selected' : '') + '>' + (i + 1) + '일</option>').join('');
+
+  /* ---------- session ---------- */
+  function readSession() {
+    try {
+      const s = JSON.parse(localStorage.getItem(KEY) || 'null');
+      return (s && s.access_token) ? s : null;
+    } catch (e) { return null; }
+  }
+  function writeSession(s) { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) { /* ignore */ } }
+  function clearSession() { try { localStorage.removeItem(KEY); } catch (e) { /* ignore */ } }
+  let session = readSession();
+
+  /* ---------- 로그인 아이디 저장 ----------
+     ‘아이디 저장’을 체크한 경우에만 관리자 이메일을 브라우저에 남긴다.
+     비밀번호는 어떤 경우에도 저장하지 않는다. */
+  const SAVED_ID_KEY = 'ln_admin_saved_email_v1';
+  function savedEmail() {
+    try { return String(localStorage.getItem(SAVED_ID_KEY) || ''); } catch (e) { return ''; }
+  }
+  function setSavedEmail(v) {
+    try {
+      if (v) localStorage.setItem(SAVED_ID_KEY, String(v));
+      else localStorage.removeItem(SAVED_ID_KEY);
+    } catch (e) { /* 사생활 보호 모드 등 저장이 막힌 경우에도 로그인은 그대로 진행 */ }
+  }
+
+  const blankLesson = () => ({ q: '', status: '', sex: '', subject: '', kind: '', sido: '', sigungu: '', page: 1, all: null, rows: [], total: 0, open: null, row: null, comments: null, loading: false });
+  const blankTeacher = (all) => ({ q: '', status: '', verified: '', prof: '', sex: '', subject: '', kind: '', sido: '', sigungu: '', dong: '', includeBroad: false, career: '', edu: '', target: '', page: 1, all: all || null, rows: [], total: 0, open: null, loading: false });
+
+  const state = {
+    tab: 'lessons',
+    counts: null,
+    lesson: blankLesson(),
+    teacher: blankTeacher(),
+    member: { q: '', page: 1, rows: [], total: 0, open: null, loading: false },
+    sales: null,
+    cal: null,
+    pwd: false,
+    error: '',
+    loginEmail: '', /* 로그인 실패 후 다시 그릴 때 방금 입력한 아이디 유지 */
+  };
+  /* 비활성(미공개) 선생님 수 — 서버 실제 카운트로 안내 문구를 채운다 */
+  let inactiveCount = null;
+  function inactiveText() {
+    return inactiveCount == null ? '비활성' : '비활성 ' + num(inactiveCount) + '명';
+  }
+  function paintInactiveHints() {
+    document.querySelectorAll('.adm-inactive-n').forEach((el) => { el.textContent = inactiveText(); });
+  }
+
+  /* ---------- 상세 뒤로가기(히스토리) — 2026-12-09 ----------
+     상세(선생님·레슨 신청·회원)를 열면 지금 주소(#/admin) 그대로 히스토리 항목을 하나 쌓아 둔다.
+     휴대폰·브라우저 뒤로가기가 그 항목을 되돌리면(popstate) 상세만 닫고,
+     목록은 다시 그리지 않은 채 검색·필터·페이지를 그대로 두고 스크롤 위치까지 되돌린다.
+       · 내부 갱신(저장 후 다시 그리기)은 replaceState로 표시만 바꿔 항목을 더 쌓지 않는다.
+       · 상세의 ✕ 버튼은 history.back()으로 쌓아 둔 항목을 소비해, 뒤로가기 한 번에 목록으로 간다.
+       · 해시가 바뀌는 이동(#/home ↔ #/admin)은 app.js의 hashchange가 화면을 다시 그리므로 손대지 않는다. */
+  const DETAIL_FOR_TAB = { teachers: 'teacher', lessons: 'lesson', members: 'member', notices: 'notice' };
+  const DETAIL_BOX = { teacher: 'adm-teacher-detail', lesson: 'adm-lesson-detail', member: 'adm-member-detail', notice: 'adm-notice-detail' };
+  const DETAIL_KINDS = ['teacher', 'lesson', 'member', 'notice'];
+  let detailHist = null;   /* 지금 열려 있는 상세가 쌓아 둔 항목 — { kind, id, scrollY } */
+  let viewHref = location.href;  /* 지금 화면이 그려진 주소 — popstate가 해시 이동인지 구분하는 기준 */
+
+  function pageScrollY() {
+    return window.pageYOffset || window.scrollY || document.documentElement.scrollTop || 0;
+  }
+  function histSupported() {
+    return !!(window.history && window.history.pushState && window.history.replaceState);
+  }
+  function detailState(kind, id, scrollY) {
+    return Object.assign({}, (window.history && window.history.state) || {},
+      { lnAdminDetail: { kind: kind, id: Number(id), scroll: Math.max(0, Math.round(scrollY || 0)) } });
+  }
+  function markDetailOpen(kind, id, opt) {
+    if (!histSupported()) return;
+    const no = Number(id);
+    const internal = !!(opt && opt.history === false);  /* 저장 후 다시 그리기 등 내부 갱신 */
+    if (detailHist) {
+      /* 이미 열린 상세가 있으면 항목을 더 쌓지 않고 표시만 바꾼다(뒤로가기를 두 번 눌러야 하는 일 방지) */
+      detailHist.kind = kind;
+      detailHist.id = no;
+      if (!internal) detailHist.scrollY = pageScrollY();
+      try { window.history.replaceState(detailState(kind, no, detailHist.scrollY), '', location.href); } catch (e) { /* 히스토리를 못 쓰는 환경이면 그대로 둔다 */ }
+      return;
+    }
+    if (internal) return;
+    const scrollY = pageScrollY();  /* 목록에서 상세를 누르기 직전의 스크롤 위치 */
+    try {
+      window.history.pushState(detailState(kind, no, scrollY), '', location.href);
+    } catch (e) { return; }
+    detailHist = { kind: kind, id: no, scrollY: scrollY };
+  }
+  function clearDetailBox(kind) {
+    const box = document.getElementById(DETAIL_BOX[kind] || '');
+    if (box) box.innerHTML = '';
+    if (state[kind]) state[kind].open = null;
+    /* 선생님 상세를 닫으면 감춰 두었던 목록 영역을 그대로 다시 보여 준다(다시 그리지 않으므로 검색·필터·페이지 유지) */
+    if (kind === 'teacher') setTeacherDetailMode(false);
+    if (kind === 'lesson') setLessonDetailMode(false);
+    if (kind === 'notice') markNoticeRowOpen();
+  }
+  function clearAllDetails() {
+    DETAIL_KINDS.forEach(clearDetailBox);
+  }
+  /* 뒤로가기로 상세 항목을 되돌렸을 때 — 상세만 닫고 목록 스크롤을 원래 자리로 */
+  function closeDetailFromHistory() {
+    const scrollY = detailHist ? detailHist.scrollY : null;
+    detailHist = null;
+    clearAllDetails();
+    if (scrollY != null) {
+      /* html에 scroll-behavior:smooth가 걸려 있어 그냥 scrollTo하면 목록까지 천천히 내려간다 — 이 복귀만 즉시(jump) 처리한다 */
+      const html = document.documentElement;
+      const prev = html.style.scrollBehavior;
+      html.style.scrollBehavior = 'auto';
+      window.scrollTo(0, scrollY);
+      html.style.scrollBehavior = prev;
+    }
+  }
+  /* 앞으로가기로 상세 항목에 다시 닿았을 때 — 상세를 다시 연다 */
+  function reopenDetail(kind, id) {
+    if (kind === 'teacher') openTeacher(id, { history: false });
+    else if (kind === 'lesson') openLesson(id, { history: false });
+    else if (kind === 'member') openMember(id, { history: false });
+    else if (kind === 'notice') openAdminNotice(id, { history: false });
+  }
+  /* ---------- 선생님 상세 전용 화면 — 2026-12-11 ----------
+     ‘선생님 관리’에서 선생님을 누르면 목록 영역(검색·크기·필터·요약·목록·페이저)을 감추고 상세만 보여 준다.
+     감추기는 hidden 속성만 바꾸므로 목록 DOM은 그대로 살아 있고, 닫으면 그대로 다시 나온다.
+     닫는 길은 상세 상단 ✕(detail-close)와 브라우저 Ө로가기(popstate → clearDetailBox) 두 가지다. */
+  function setTeacherDetailMode(on) {
+    const wrap = document.getElementById('adm-teacher-listwrap');
+    if (wrap) wrap.hidden = !!on;
+    const root = document.getElementById('admin-root');
+    if (root) root.classList.toggle('adm-teacher-detail-mode', !!on);
+  }
+  /* 레슨 신청 탭도 같은 방식 — 상세를 열면 검색·필터·요약·목록·페이저를 감추고 상세만 */
+  function setLessonDetailMode(on) {
+    const wrap = document.getElementById('adm-lesson-listwrap');
+    if (wrap) wrap.hidden = !!on;
+    const root = document.getElementById('admin-root');
+    if (root) root.classList.toggle('adm-lesson-detail-mode', !!on);
+  }
+  window.addEventListener('popstate', (ev) => {
+    if (!document.getElementById('admin-root')) return;  /* 관리자 화면이 아니면 관여하지 않는다 */
+    if (viewHref !== location.href) { detailHist = null; return; }  /* 해시가 바뀐 이동은 hashchange가 그린다 */
+    const st = ev && ev.state && ev.state.lnAdminDetail;
+    if (st && st.kind && DETAIL_BOX[st.kind]) {
+      detailHist = { kind: st.kind, id: Number(st.id), scrollY: Number(st.scroll) || 0 };
+      reopenDetail(st.kind, st.id);
+      return;
+    }
+    if (detailHist) closeDetailFromHistory();
+  });
+  window.addEventListener('hashchange', () => {
+    viewHref = location.href;
+    /* 해시가 바뀌면 app.js가 #/admin 전체를 다시 그린다 — 그 화면에 없는 상세 히스토리 표시는 버린다 */
+    detailHist = null;
+    DETAIL_KINDS.forEach((k) => { if (state[k]) state[k].open = null; });
+  });
+
+  /* 탭을 옮기거나 상세의 항목을 지우면 열려 있던 상세는 화면에서 사라진다 —
+     쌓아 둔 히스토리 표시와 감춘 목록도 함께 정리해, 다른 탭에서 뒤로가기를 눌렀을 때
+     없는 상세가 되살아나거나 엉뚱한 자리로 스크롤되지 않게 한다. */
+  function dropDetailHistory() {
+    setTeacherDetailMode(false);
+    setLessonDetailMode(false);
+    state.teacher.open = null;
+    if (state.notice) state.notice.open = null;
+    if (detailHist) {
+      try {
+        const st = Object.assign({}, (window.history && window.history.state) || {});
+        delete st.lnAdminDetail;
+        window.history.replaceState(st, '', location.href);
+      } catch (e) { /* 히스토리를 못 쓰는 환경이면 그대로 둔다 */ }
+    }
+    detailHist = null;
+  }
+
+  /* ---------- auth fetch ---------- */
+  async function tokenFetch(path, opts) {
+    opts = opts || {};
+    const headers = Object.assign({
+      apikey: API.KEY,
+      Authorization: 'Bearer ' + session.access_token,
+    }, opts.headers || {});
+    return fetch(API.BASE + path, Object.assign({}, opts, { headers: headers }));
+  }
+  async function refreshToken() {
+    if (!session || !session.refresh_token) return false;
+    const res = await fetch(API.BASE + '/auth/v1/token?grant_type=refresh_token', {
+      method: 'POST',
+      headers: { apikey: API.KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: session.refresh_token }),
+    });
+    if (!res.ok) return false;
+    const d = await res.json();
+    session = {
+      access_token: d.access_token,
+      refresh_token: d.refresh_token,
+      expires_at: Date.now() + ((d.expires_in || 3600) * 1000),
+      email: (d.user && d.user.email) || session.email,
+    };
+    writeSession(session);
+    return true;
+  }
+  async function authFetch(path, opts, noRetry) {
+    if (session && session.expires_at && Date.now() > session.expires_at - 60000) await refreshToken();
+    let res = await tokenFetch(path, opts);
+    if ((res.status === 401 || res.status === 403) && !noRetry) {
+      if (await refreshToken()) res = await tokenFetch(path, opts);
+    }
+    return res;
+  }
+  async function apiGet(table, params) {
+    const res = await authFetch('/rest/v1/' + table + (params.length ? '?' + params.join('&') : ''), { headers: { Prefer: 'count=exact' } });
+    if (!res.ok) {
+      if (res.status === 401) sessionExpired();
+      throw new Error('조회 실패 (HTTP ' + res.status + ')');
+    }
+    const rows = await res.json();
+    const cr = res.headers.get('content-range') || '';
+    const m = cr.match(/\/(\d+|\*)$/);
+    return { rows: rows, total: (m && m[1] !== '*') ? parseInt(m[1], 10) : rows.length };
+  }
+  async function apiGetAll(table, params) {
+    const step = 1000;
+    const out = [];
+    let from = 0;
+    for (let guard = 0; guard < 12; guard++) {
+      const res = await authFetch('/rest/v1/' + table + '?' + params.concat(['limit=' + step, 'offset=' + from]).join('&'), { headers: { Prefer: 'count=exact' } });
+      if (!res.ok) {
+        if (res.status === 401) sessionExpired();
+        throw new Error('조회 실패 (HTTP ' + res.status + ')');
+      }
+      const rows = await res.json();
+      out.push.apply(out, rows);
+      const cr = res.headers.get('content-range') || '';
+      const m = cr.match(/\/(\d+|\*)$/);
+      const total = (m && m[1] !== '*') ? parseInt(m[1], 10) : null;
+      if (!rows.length || rows.length < step) break;
+      if (total != null && out.length >= total) break;
+      from += step;
+    }
+    return out;
+  }
+  async function apiPatch(table, filter, body) {
+    const res = await authFetch('/rest/v1/' + table + '?' + filter, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Prefer: 'return=representation' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      if (res.status === 401) sessionExpired();
+      throw new Error('저장 실패 (HTTP ' + res.status + ')');
+    }
+    return res.json();
+  }
+  /* 공지사항 쓰기 — api.js 의 관리자 함수를 로그인 토큰으로 부르고,
+     토큰 만료(401)면 갱신해 한 번만 다시 시도한다. */
+  async function noticeWrite(fn, args) {
+    const token = (session && session.access_token) || '';
+    try {
+      return await fn.apply(null, [token].concat(args || []));
+    } catch (err) {
+      if (err && err.status === 401 && await refreshToken()) {
+        return fn.apply(null, [session.access_token].concat(args || []));
+      }
+      throw err;
+    }
+  }
+
+  function sessionExpired() {
+    session = null;
+    clearSession();
+    state.error = '로그인 세션이 만료되었습니다. 다시 로그인해 주세요.';
+    renderRoot();
+  }
+  async function apiRpc(fn, args) {
+    const res = await authFetch('/rest/v1/rpc/' + fn, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(args || {}),
+    });
+    const text = await res.text();
+    if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + text.slice(0, 120));
+    try { return JSON.parse(text); } catch (e) { return text; }
+  }
+
+  /* ---------- login ---------- */
+  async function login(email, password) {
+    const res = await fetch(API.BASE + '/auth/v1/token?grant_type=password', {
+      method: 'POST',
+      headers: { apikey: API.KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email.trim(), password: password }),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      const msg = (data && (data.error_description || data.msg || data.message)) || '';
+      if (/invalid/i.test(msg) || res.status === 400) throw new Error('이메일 또는 비밀번호가 맞지 않습니다.');
+      throw new Error(msg || '로그인에 실패했습니다. (HTTP ' + res.status + ')');
+    }
+    session = {
+      access_token: data.access_token,
+      refresh_token: data.refresh_token,
+      expires_at: Date.now() + ((data.expires_in || 3600) * 1000),
+      email: (data.user && data.user.email) || email,
+    };
+    let isAdmin = false;
+    try { isAdmin = await apiRpc('is_lessonnara_admin') === true; } catch (e) { isAdmin = false; }
+    if (!isAdmin) {
+      session = null;
+      clearSession();
+      throw new Error('이 계정은 관리자 권한이 없습니다.');
+    }
+    writeSession(session);
+    state.error = '';
+  }
+
+  async function changePassword(pw1, pw2) {
+    if (!pw1 || pw1.length < 8) throw new Error('비밀번호는 8자 이상으로 정해주세요.');
+    if (pw1 !== pw2) throw new Error('새 비밀번호가 서로 다릅니다.');
+    const res = await authFetch('/auth/v1/user', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: pw1 }),
+    });
+    if (!res.ok) {
+      const d = await res.json().catch(() => null);
+      const code = (d && d.error_code) || '';
+      if (code === 'same_password') throw new Error('이전과 다른 새 비밀번호를 입력해 주세요.');
+      if (code === 'weak_password') throw new Error('더 강한 비밀번호를 사용해 주세요. (8자 이상, 영문·숫자 조합 권장)');
+      throw new Error((d && (d.msg || d.message)) || '비밀번호를 바꾸지 못했습니다. (HTTP ' + res.status + ')');
+    }
+  }
+
+  /* ---------- filters ---------- */
+  function searchGroup(cols, value) {
+    const c = clean(value);
+    if (!c) return null;
+    const items = cols.map((col) => col + '.ilike.*' + c + '*');
+    const digits = c.replace(/[^0-9]/g, '');
+    if (digits.length >= 3) {
+      cols.filter((x) => /_digits$/.test(x)).forEach((col) => items.push(col + '.ilike.*' + digits + '*'));
+    }
+    return 'or=(' + enc(items.join(',')) + ')';
+  }
+
+  /* ---------- 선생님·레슨 조건 필터 (전체 행을 한 번 받아 정확히 대조) ---------- */
+  const TEACHER_LIST_SELECT = 'm_user_no,m_name,m_sex,m_cell_1,m_cell_2,m_cell_3,m_cell_digits,m_kakao_id,m_email,m_addr_1,m_addr_2,m_post_1,m_visit_date,m_access_date,m_school_grade,m_grade_base_year,m_photo_path,m_subject_1,m_subject_kind_1,m_subject_2,m_subject_kind_2,m_instrument_name,m_career,m_teacher_type,m_school_1,m_school_2,m_school_3,m_major_1,m_major_2,m_major_3,m_graduation_1,m_edu_etc,m_introduction,m_etc,m_verified,m_lesson_student,m_lesson_style,m_hope_place,m_sido_1,m_sigungu_1,m_sigungu_2,m_sigungu_3,m_lesson_addr,m_lesson_yn,m_status,m_lesson_days,m_verify_status,m_verify_method,m_verify_note,m_verify_at,m_profile_updated_at,m_referrer_name,m_referrer_major,m_verify_photo_path,m_legacy_school_path,m_birth_year,m_birth_month,m_birth_day,m_birth_op,m_extra_instruments';
+  const LESSON_LIST_SELECT = 'bd_idx,bd_writer,bd_cell,bd_cell_digits,bd_kakao_id,bd_email,bd_addr_1,bd_addr_2,bd_post_1,bd_subject_1,bd_subject_kind_1,bd_subject_2,bd_subject_kind_2,bd_etc,bd_etc_data,bd_reg_date,bd_hope_day,bd_lesson_cnt,bd_lesson_min,bd_scholarship,bd_hope_place,bd_lesson_form,bd_sex,bd_hidden,bd_stage,bd_inst_owned,bd_start_when,bd_selected_teacher,bd_companion_yn,bd_companion_note,bd_admin_memo';
+
+  /* ---------- 레슨별 선생님 지원(댓글·홈페이지 직접 지원) 집계 ----------
+     목록 카드에 ‘지원 N’ 배지를 바로 띄우기 위해, 댓글은 글번호만 한 번에 받아 세고
+     상세 내역(작성자·내용·일시)은 카드를 펼칠 때 그때 한 건씩 불러온다.
+     집계는 state 밖에 두어 필터를 초기화해도 다시 받지 않는다. */
+  let lessonSupport = null;          /* { comments: {글번호: 개수}, web: {글번호: 개수} } */
+  let lessonSupportPromise = null;
+  const lessonActCache = {};         /* 글번호 → { c: [댓글], w: [웹 지원] } */
+  const lessonActOpen = {};          /* 글번호 → true (펼친 카드) */
+
+  function loadLessonSupport() {
+    if (lessonSupport) return Promise.resolve(lessonSupport);
+    if (lessonSupportPromise) return lessonSupportPromise;
+    lessonSupportPromise = Promise.all([
+      apiGetAll('t_bbs_comment', ['select=bd_idx', 'bm_bbs_code=eq.8', 'order=bc_idx.asc']),
+      apiGetAll('ln_match_candidates', ['select=lesson_no', 'apply_source=eq.web', 'order=id.asc']),
+    ]).then((parts) => {
+      const comments = {};
+      const web = {};
+      (parts[0] || []).forEach((c) => { const k = String(c.bd_idx); comments[k] = (comments[k] || 0) + 1; });
+      (parts[1] || []).forEach((c) => { const k = String(c.lesson_no); web[k] = (web[k] || 0) + 1; });
+      lessonSupport = { comments: comments, web: web };
+      return lessonSupport;
+    }).catch((err) => {
+      lessonSupportPromise = null;   /* 다음 새로고침 때 다시 시도 */
+      throw err;
+    });
+    return lessonSupportPromise;
+  }
+
+  /* 지원 개수 — 공개 레슨 목록의 ‘선생님 지원 N명’과 같은 기준(레거시 댓글 + 웹 지원) */
+  function supportOf(id) {
+    if (!lessonSupport) return null;
+    const k = String(id);
+    const c = lessonSupport.comments[k] || 0;
+    const w = lessonSupport.web[k] || 0;
+    return { c: c, w: w, n: c + w };
+  }
+
+  const SIDO = [
+    { key: '서울', aliases: ['서울'] }, { key: '부산', aliases: ['부산'] }, { key: '대구', aliases: ['대구'] },
+    { key: '인천', aliases: ['인천'] }, { key: '광주', aliases: ['광주광역시'] }, { key: '대전', aliases: ['대전'] },
+    { key: '울산', aliases: ['울산'] }, { key: '세종', aliases: ['세종'] }, { key: '경기', aliases: ['경기'] },
+    { key: '강원', aliases: ['강원'] }, { key: '충북', aliases: ['충북', '충청북'] }, { key: '충남', aliases: ['충남', '충청남'] },
+    { key: '전북', aliases: ['전북', '전라북'] }, { key: '전남', aliases: ['전남', '전라남'] }, { key: '경북', aliases: ['경북', '경상북'] },
+    { key: '경남', aliases: ['경남', '경상남'] }, { key: '제주', aliases: ['제주'] },
+  ];
+  const BROAD_RE = /전지역|전체|전국|협의|무관|상관\s*없|어디든|어디나|전부/;
+  const GENERIC_BROAD_RE = /지역\s*협의|협의\s*가능|전국|어디든|어디나|상관\s*없|지역\s*무관/;
+  const nz = (v) => String(v == null ? '' : v).toLowerCase().replace(/[\s·.\-_,/()\[\]]/g, '');
+
+  function sidoDef(key) {
+    for (let i = 0; i < SIDO.length; i++) if (SIDO[i].key === key) return SIDO[i];
+    return { key: key, aliases: [key] };
+  }
+  function sidoTextHit(text, key) {
+    const raw = String(text || '');
+    if (key === '광주') return /광주(?!\s*시)/.test(raw);
+    return sidoDef(key).aliases.some((a) => raw.indexOf(a) >= 0);
+  }
+  function residentSido(x, key) {
+    const row = nz(x.m_sido_1);
+    if (!row) return false;
+    if (row === nz(key)) return true;
+    return key !== '광주' && row.indexOf(nz(key)) === 0;
+  }
+  function teacherAreaText(x) {
+    return [x.m_sido_1, x.m_sigungu_1, x.m_sigungu_2, x.m_sigungu_3, x.m_addr_1, x.m_addr_2, x.m_lesson_addr, x.m_introduction, x.m_etc]
+      .map((v) => (v == null ? '' : String(v).trim())).filter(Boolean).join(' | ');
+  }
+  function prepareTeacher(x) {
+    x._areaRaw = teacherAreaText(x);
+    x._areaNorm = nz(x._areaRaw);
+    x._qNorm = nz([x.m_name, x.m_user_id, x.m_kakao_id, x.m_email, x.m_cell_digits, x.m_addr_1, x.m_addr_2, x.m_sido_1, x.m_sigungu_1, x.m_instrument_name, x.m_major_1, x.m_major_2, x.m_major_3, x.m_school_1, x.m_school_2, x.m_school_3, teacherSubject(x), extraInstrumentsOf(x).join(' ')].filter(Boolean).join(' '));
+    return x;
+  }
+  /* 레슨 가능한 추가 악기(선택·중복 선택) — t_member.m_extra_instruments(text[]) */
+  function extraInstrumentsOf(x) {
+    const v = x && x.m_extra_instruments;
+    return Array.isArray(v) ? v.filter(Boolean) : [];
+  }
+  /* 최근 24시간 내 새로 등록한 선생님 (가입일 m_access_date 기준) */
+  function isNewTeacher(x) {
+    const raw = x && x.m_access_date ? String(x.m_access_date).replace(' ', 'T') : '';
+    if (!raw) return false;
+    const d = new Date(raw);
+    if (isNaN(d.getTime())) return false;
+    return (Date.now() - d.getTime()) < 24 * 60 * 60 * 1000;
+  }
+  /* 예시/샘플 글 구분: bd_admin_memo 에 [예시/샘플 글] 이 적혀 있으면 관리자 화면에서만 배지 표시 */
+  function isSampleLesson(x) {
+    const memo = String((x && x.bd_admin_memo) || '');
+    return memo.indexOf('[예시') >= 0 || memo.indexOf('샘플') >= 0;
+  }
+
+  function prepareLesson(x) {
+    x._areaRaw = [x.bd_addr_1, x.bd_addr_2].filter(Boolean).join(' | ');
+    x._areaNorm = nz(x._areaRaw);
+    x._qNorm = nz([x.bd_writer, x.bd_cell, x.bd_cell_digits, x.bd_kakao_id, x.bd_email, x.bd_addr_1, x.bd_addr_2, x.bd_etc_data, lessonSubject(x)].filter(Boolean).join(' '));
+    return x;
+  }
+
+  function sidoHit(x, key) { return residentSido(x, key) || sidoTextHit(x._areaRaw, key); }
+  function sigunguHit(x, val) {
+    if (!val) return true;
+    const parts = [nz(val)];
+    const toks = String(val).split(/\s+/);
+    if (toks.length > 1) parts.push(nz(toks[toks.length - 1]));
+    const hay = x._areaNorm || '';
+    return parts.some((p) => p && hay.indexOf(p) >= 0);
+  }
+  function dongHit(x, kw) {
+    const n = nz(kw);
+    return !n || (x._areaNorm || '').indexOf(n) >= 0;
+  }
+  function regionHitTeacher(x) {
+    const s = state.teacher;
+    if (!s.sido && !s.sigungu && !s.dong) return true;
+    const sidoOk = !s.sido || sidoHit(x, s.sido);
+    const broad = !!s.includeBroad && BROAD_RE.test(x._areaRaw || '');
+    const generic = broad && GENERIC_BROAD_RE.test(x._areaRaw || '');
+    if (!sidoOk && !generic) return false;
+    if (!s.sigungu && !s.dong) return sidoOk || generic;
+    const precise = sidoOk && (!s.sigungu || sigunguHit(x, s.sigungu)) && (!s.dong || dongHit(x, s.dong));
+    return precise || broad;
+  }
+  function codeKindHit(x, val, fromLesson) {
+    if (!val) return true;
+    const bits = String(val).split(':');
+    const s = Number(bits[0]);
+    const k = Number(bits[1]);
+    const group = KIND_GROUPS[val];
+    const s1 = Number(fromLesson ? x.bd_subject_1 : x.m_subject_1);
+    const k1 = Number(fromLesson ? x.bd_subject_kind_1 : x.m_subject_kind_1);
+    const s2 = Number(fromLesson ? x.bd_subject_2 : x.m_subject_2);
+    const k2 = Number(fromLesson ? x.bd_subject_kind_2 : x.m_subject_kind_2);
+    if (group) {
+      if ((s1 === group.s && group.kinds.indexOf(k1) >= 0) || (s2 === group.s && group.kinds.indexOf(k2) >= 0)) return true;
+    } else if ((s1 === s && k1 === k) || (s2 === s && k2 === k)) return true;
+    const lbl = API.kindLabel(s, k);
+    if (!lbl) return false;
+    const names = API.parseNames(x.bd_etc_data);
+    const text = fromLesson
+      ? [names.subject_name1, names.subject_name2].filter(Boolean).join(' ')
+      : [x.m_instrument_name, /^(리코더|오카리나|칼림바|단소|우쿨렐레)$/.test(lbl) ? [x.m_major_2, x.m_major_3, x.m_major_1, x.m_introduction, x.m_etc].filter(Boolean).join(' ') : '', extraInstrumentsOf(x).join(' ')].filter(Boolean).join(' ');
+    return nz(text).indexOf(nz(lbl)) >= 0;
+  }
+  function eduHit(x, v) {
+    const t = Number(x.m_teacher_type || 0);
+    if (v === 'college') return t >= 2 && t <= 4;
+    if (v === 'grad') return t === 3 || t === 4;
+    return true;
+  }
+  function targetHit(x, v) {
+    const st = String(x.m_lesson_student || '');
+    const style = String(x.m_lesson_style || '');
+    if (v === 'kid') return /유아|초/.test(st);
+    if (v === 'teen') return /중|고/.test(st);
+    if (v === 'adult') return /성인/.test(st);
+    if (v === 'exam') return /입시|유학/.test(style);
+    return true;
+  }
+  function isInactive(x) { return Number(x.m_lesson_yn) !== 1; }
+  /* ── 전공 인증 ‘서류 검토 대기’ (2026-12-06) ──
+     서류 사진(m_verify_photo_path)이 실제로 올라와 있고, 인증 배지가 아직 없는 선생님만.
+     카톡·웨메일·영상 링크 신청처럼 사진이 없는 건과 탈퇴회원은 제외합니다. */
+  function hasVerifyDoc(x) { return !!String(x && x.m_verify_photo_path ? x.m_verify_photo_path : '').trim(); }
+  function isWithdrawn(x) {
+    const st = String((x && x.m_status) || '');
+    return st === '탈퇴' || st === '탈퇴요청';
+  }
+  function verifyQueueRow(x) { return hasVerifyDoc(x) && x.m_verified !== true && !isWithdrawn(x); }
+  /* ── 프로필 현행화 (2026-12-10) ──
+     m_profile_updated_at: 선생님이 현행화 링크에서 저장했거나 관리자가 공개 전환한 시각.
+     값이 있으면 ‘현행화 완료’, 그중 인증 배지가 없으면 ‘현행화 완료 · 미인증’. */
+  function hasProfileUpdate(x) { return !!String((x && x.m_profile_updated_at) || '').trim(); }
+  /* timestamptz 문자열(예: 2026-12-10T09:20:00+00:00)을 Date로 — 오프셋이 '+00'·'+0000'·'Z' 어느 표기여도
+     같은 순간으로 읽도록 직접 풀어 센다(브라우저마다 처리하는 표기가 달라 Date.parse만 믿지 않는다). */
+  function profDate(v) {
+    const s = String(v || '').trim();
+    if (!s) return null;
+    const m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?$/.exec(s);
+    if (!m) {
+      const d = new Date(s);
+      return isNaN(d.getTime()) ? null : d;
+    }
+    let ms = Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0));
+    const tz = m[7] || '';
+    if (tz && tz !== 'Z') {
+      const body = tz.slice(1).replace(':', '');
+      const off = Number(body.slice(0, 2)) * 60 + Number(body.slice(2, 4) || 0);
+      ms -= (tz[0] === '-' ? -1 : 1) * off * 60000;
+    }
+    return new Date(ms);
+  }
+  function profileTime(x) {
+    const d = profDate(x && x.m_profile_updated_at);
+    return d ? d.getTime() : 0;
+  }
+  /* 배지·상세용 한국 날짜 표기 — 2026-12-10 */
+  function profDay(v) {
+    const d = profDate(v);
+    if (!d) return '-';
+    const k = new Date(d.getTime() + 9 * 3600 * 1000);
+    return k.getUTCFullYear() + '-' + ('0' + (k.getUTCMonth() + 1)).slice(-2) + '-' + ('0' + k.getUTCDate()).slice(-2);
+  }
+  /* 배지용 짧은 표기 — 올해면 2026-12-10 → 12.10, 해가 다르면 25.12.30 처럼 연도까지 */
+  function profShort(v) {
+    const day = profDay(v);
+    if (day === '-') return '';
+    const now = kstToday();
+    if (Number(day.slice(0, 4)) === now.y) return day.slice(5).replace('-', '.');
+    return day.slice(2).replace(/-/g, '.');
+  }
+  /* 구 홈페이지 학력·경력 서류 (m_legacy_school_path) — Step 2 인증 서류(m_verify_photo_path)와 별개 */
+  function hasLegacyDoc(x) { return !!String((x && x.m_legacy_school_path) || '').trim(); }
+  function teacherMatches(x) {
+    const s = state.teacher;
+    if (s.status === 'active' && isInactive(x)) return false;
+    if (s.status === 'inactive' && !isInactive(x)) return false;
+    if (s.status && s.status !== 'active' && s.status !== 'inactive' && String(x.m_status || '활성') !== String(s.status)) return false;
+    if (s.sex && Number(x.m_sex) !== Number(s.sex)) return false;
+    if (s.subject && !(Number(x.m_subject_1) === Number(s.subject) || Number(x.m_subject_2) === Number(s.subject))) return false;
+    if (s.kind && !codeKindHit(x, s.kind, false)) return false;
+    if (s.verified === 'y' && x.m_verified !== true) return false;
+    if (s.verified === 'n' && x.m_verified === true) return false;
+    if (s.verified === 'queue' && !verifyQueueRow(x)) return false;
+    if (s.prof === 'done' && !hasProfileUpdate(x)) return false;
+    if (s.prof === 'done_unverified' && !(hasProfileUpdate(x) && x.m_verified !== true)) return false;
+    /* 2026-12-13 제이(@jei338) 요청 — 아직 현행화하지 않은 선생님만 (m_profile_updated_at 이 빈값) */
+    if (s.prof === 'undone' && hasProfileUpdate(x)) return false;
+    if (s.career && Number(x.m_career || 0) < Number(s.career)) return false;
+    if (s.edu && !eduHit(x, s.edu)) return false;
+    if (s.target && !targetHit(x, s.target)) return false;
+    if (s.q) {
+      const n = nz(s.q);
+      if ((x._qNorm || '').indexOf(n) < 0) {
+        const c = API.codesFor(clean(s.q));
+        const hit = c && ((Number(x.m_subject_1) === c.s && Number(x.m_subject_kind_1) === c.k) || (Number(x.m_subject_2) === c.s && Number(x.m_subject_kind_2) === c.k));
+        if (!hit) return false;
+      }
+    }
+    return regionHitTeacher(x);
+  }
+  function lessonSigungu(x) {
+    const toks = String(x.bd_addr_1 || '').trim().split(/\s+/);
+    for (let i = 0; i < toks.length; i++) {
+      if (/(시|군|구)$/.test(toks[i]) && toks[i].length <= 8) return toks[i];
+    }
+    return '';
+  }
+  function lessonMatches(x) {
+    const s = state.lesson;
+    if (s.status === '숨김') { if (!x.bd_hidden) return false; }
+    else if (s.status && statusOf(x) !== (s.status === '대기' ? '대기' : s.status)) return false;
+    if (s.sex && Number(x.bd_sex) !== Number(s.sex)) return false;
+    if (s.subject && !(Number(x.bd_subject_1) === Number(s.subject) || Number(x.bd_subject_2) === Number(s.subject))) return false;
+    if (s.kind && !codeKindHit(x, s.kind, true)) return false;
+    if (s.q && (x._qNorm || '').indexOf(nz(s.q)) < 0) return false;
+    if (s.sido && !sidoTextHit(x._areaRaw, s.sido)) return false;
+    if (s.sigungu && (x._areaNorm || '').indexOf(nz(s.sigungu)) < 0) return false;
+    return true;
+  }
+  function teacherFilterActive() {
+    const s = state.teacher;
+    return !!(s.q || s.status || s.verified || s.prof || s.sex || s.subject || s.kind || s.sido || s.sigungu || s.dong || s.career || s.edu || s.target);
+  }
+  function lessonFilterActive() {
+    const s = state.lesson;
+    return !!(s.q || s.status || s.sex || s.subject || s.kind || s.sido || s.sigungu);
+  }
+
+  function memberParams() {
+    const s = state.member;
+    const p = ['select=m_user_no,m_user_id,m_name,m_sex,m_cell_1,m_cell_2,m_cell_3,m_cell_digits,m_kakao_id,m_email,m_addr_1,m_addr_2,m_post_1,m_visit_date,m_access_date,m_lesson_yn,m_birth_year,m_birth_month,m_birth_day,m_teacher_type,m_subject_1,m_subject_kind_1,m_instrument_name'];
+    const q = searchGroup(['m_name', 'm_user_id', 'm_cell_digits', 'm_kakao_id', 'm_email', 'm_addr_1'], s.q);
+    if (q) p.push(q);
+    p.push('order=m_visit_date.desc.nullslast,m_user_no.desc');
+    return p;
+  }
+
+  /* ---------- formatters ---------- */
+  function phoneOf(r, keys) {
+    const v = keys.map((k) => String(r[k] == null ? '' : r[k]).trim()).filter(Boolean);
+    if (!v.length) return '';
+    if (v.length >= 3 && v[0].length <= 3) return v.slice(0, 3).join('-');
+    return v.join('-');
+  }
+  function lessonSubject(r) {
+    const names = API.parseNames(r.bd_etc_data);
+    const a = names.subject_name1 || API.instrumentLabel(r.bd_subject_1, r.bd_subject_kind_1);
+    const b = names.subject_name2 || (r.bd_subject_2 ? API.instrumentLabel(r.bd_subject_2, r.bd_subject_kind_2) : '');
+    return [a, b].filter(Boolean).join(' / ') || '과목 미기재';
+  }
+  function teacherSubject(r) {
+    const a = r.m_instrument_name || API.instrumentLabel(r.m_subject_1, r.m_subject_kind_1);
+    const b = r.m_subject_2 ? API.kindLabel(r.m_subject_2, r.m_subject_kind_2) : '';
+    return [a, b].filter(Boolean).join(' / ') || '과목 미기재';
+  }
+  /* 레슨 가능 지역(등록 시 입력한 값): 소개글에 저장된 지역 문구 + 시·군·구 + 동네 */
+  function lessonAreaOf(r) {
+    const one = (v) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+    const intro = one(r.m_introduction);
+    const parts = [];
+    if (intro) {
+      parts.push(intro);
+    } else {
+      const gu = [r.m_sigungu_1, r.m_sigungu_2, r.m_sigungu_3].map(one).filter(Boolean);
+      const sido = one(r.m_sido_1);
+      if (sido || gu.length) parts.push([sido, gu.join(', ')].filter(Boolean).join(' '));
+    }
+    const dong = one(r.m_lesson_addr);
+    if (dong) parts.push(dong);
+    return parts.join(' · ');
+  }
+  /* 학력 구분 + 출신학교(대학교·대학원) */
+  function eduOf(r) {
+    const t = Number(r.m_teacher_type || 0);
+    const type = (t === 5 && r.m_edu_etc) ? String(r.m_edu_etc).trim() : API.label(API.TEACHER_TYPE, t);
+    const clean = (v) => (API.eduClean ? API.eduClean(v) : String(v == null ? '' : v).trim());
+    const schools = [r.m_school_2, r.m_school_3].map(clean).filter(Boolean);
+    return { type: type || '', schools: schools, grade: schoolGradeText(r) };
+  }
+  /* 학년 표기: '3학년 (2026년 기준)' — 대학교 재학(1)·휴학(6)에서만 */
+  function schoolGradeText(r) {
+    const g = Number(r.m_school_grade || 0);
+    if (!g) return '';
+    const y = Number(r.m_grade_base_year || 0);
+    return g + '학년' + (y ? ' (' + y + '년 기준)' : '');
+  }
+  /* 전공과목: 대학교 전공(m_major_2, 없으면 m_major_1) + 대학원 전공(m_major_3) + 전공 악기 */
+  function majorOf(r) {
+    const one = (v) => (API.eduClean ? API.eduClean(v) : String(v == null ? '' : v).replace(/\s+/g, ' ').trim());
+    const major = one(r.m_major_2) || one(r.m_major_1);
+    const grad = one(r.m_major_3);
+    const instr = String(r.m_instrument_name || '').trim() || API.instrumentLabel(r.m_subject_1, r.m_subject_kind_1);
+    return { major: major, grad: grad, instrument: instr || '' };
+  }
+  function cell2(main, sub, title) {
+    return '<span class="adm-cell2"' + (title ? ' title="' + esc(title) + '"' : '') + '>' +
+      '<b>' + esc(main) + '</b>' +
+      (sub ? '<span>' + esc(sub) + '</span>' : '') + '</span>';
+  }
+  function statusOf(r) {
+    /* 2026-12-06 예치금 폐지: 예전 데이터의 ‘예치금 대기’는 ‘방문상담 예정’으로 읽는다. */
+    if (r && r.bd_stage === '예치금 대기') return '방문상담 예정';
+    if (r && r.bd_stage && STATUS_CLASS[r.bd_stage]) return r.bd_stage;
+    const v = (r && r.bd_etc && String(r.bd_etc).trim()) || '';
+    if (v === '상담중') return '상담완료';
+    if (v === '연결완료') return '완료';
+    if (v === '보류') return '상담완료';
+    return '신규문의';
+  }
+  function statusChip(s) {
+    return '<span class="adm-st adm-' + (STATUS_CLASS[s] || 'wait') + '">' + esc(stageText(s)) + '</span>';
+  }
+  /* 레슨 목록 행에서 바로 쓰는 상태 변경 셀렉트 — 상세 화면과 같은 ln_admin_stage RPC 를 부른다 */
+  /* 예전 데이터(‘예치금 대기’)처럼 지금 목록에 없는 단계가 저장돼 있어도 그 값을 보여 준다. */
+  function statusListWith(cur) {
+    return (cur && STATUS.indexOf(cur) < 0) ? STATUS.concat([cur]) : STATUS;
+  }
+  function inlineStatusSelect(cur, id) {
+    return '<select class="input adm-inline-status" data-admin-action="status-set" data-id="' + esc(id) + '" aria-label="진행 상태 바로 변경" title="진행 상태 바로 변경">' +
+      statusListWith(cur).map((st) => '<option value="' + esc(st) + '"' + (cur === st ? ' selected' : '') + '>' + esc(stageText(st)) + '</option>').join('') +
+      '</select>';
+  }
+  function phoneLinks(phone) {
+    if (!phone || phone === '-') return '<span class="adm-dim">-</span>';
+    const tel = phone.replace(/[^0-9+]/g, '');
+    return '<a class="adm-tel" href="tel:' + esc(tel) + '">' + esc(phone) + '</a>' +
+      '<button class="adm-copy" type="button" data-admin-action="copy" data-copy="' + esc(phone) + '" aria-label="전화번호 복사">복사</button>';
+  }
+  function field(label, value) {
+    return '<div class="adm-field"><dt>' + esc(label) + '</dt><dd>' + (value == null || value === '' ? '<span class="adm-dim">-</span>' : value) + '</dd></div>';
+  }
+
+  /* ---------- shell ---------- */
+  function page() {
+    const html =
+      '<section class="adm-head"><div class="container">' +
+        '<div class="adm-head-row">' +
+          '<div><span class="adm-badge">ADMIN</span>' +
+            '<h1>레슨나라 관리자 모드</h1>' +
+            '<p>레슨 신청·선생님·회원 정보를 확인하고 처리 상태를 관리합니다. 관리자 계정으로 로그인한 경우에만 데이터가 표시됩니다.</p>' +
+          '</div>' +
+          '<div id="adm-who"></div>' +
+        '</div>' +
+      '</div></section>' +
+      '<div class="page-body"><div class="container"><div id="admin-root"><div class="list-loading">불러오는 중…</div></div></div></div>';
+    return { title: '관리자 — 레슨나라', html: html, after: function () { renderRoot(); } };
+  }
+
+  function renderRoot() {
+    const root = document.getElementById('admin-root');
+    if (!root) return;
+    if (!session) {
+      root.innerHTML = loginHtml();
+      const who = document.getElementById('adm-who');
+      if (who) who.innerHTML = '';
+      /* 저장된 아이디가 있으면 비밀번호칸부터 바로 입력하게 한다 */
+      const target = document.getElementById(savedEmail() ? 'adm-pw' : 'adm-email');
+      if (target) setTimeout(() => target.focus({ preventScroll: true }), 80);
+      return;
+    }
+    root.innerHTML = dashboardHtml();
+    renderWho();
+    paintCounts();
+    switchTab(state.tab, true);
+  }
+
+  function renderWho() {
+    const who = document.getElementById('adm-who');
+    if (!who) return;
+    who.innerHTML =
+      '<span class="adm-who-mail">' + esc((session && session.email) || '') + '</span>' +
+      '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="pwd-open">비밀번호 변경</button>' +
+      '<button class="btn btn-primary btn-sm" type="button" data-admin-action="logout">로그아웃</button>';
+  }
+
+  function loginHtml() {
+    const saved = savedEmail() || state.loginEmail || '';
+    return '<div class="adm-login">' +
+      '<div class="adm-login-card">' +
+        '<span class="adm-badge">ADMIN</span>' +
+        '<h2>관리자 로그인</h2>' +
+        '<p class="adm-login-desc">관리자 계정으로만 접속할 수 있습니다. 계정이 없으신가요? 관리자에게 문의해 주세요.</p>' +
+        (state.error ? '<div class="adm-alert" role="alert">' + esc(state.error) + '</div>' : '') +
+        '<form id="adm-login-form" autocomplete="on">' +
+          '<label class="adm-label" for="adm-email">이메일</label>' +
+          '<input class="input" id="adm-email" name="email" type="email" autocomplete="username" placeholder="lesson_nara@naver.com" value="' + esc(saved) + '" required />' +
+          '<label class="adm-check adm-saveid"><input type="checkbox" id="adm-save-id"' + (savedEmail() ? ' checked' : '') + ' /> <span>아이디 저장</span></label>' +
+          '<label class="adm-label" for="adm-pw">비밀번호</label>' +
+          '<input class="input" id="adm-pw" name="password" type="password" autocomplete="current-password" placeholder="비밀번호" required />' +
+          '<button class="btn btn-primary btn-block adm-login-btn" type="submit" id="adm-login-btn">로그인</button>' +
+        '</form>' +
+        '<p class="adm-login-foot">비밀번호를 잊으셨다면 관리자 메일로 문의해 주세요.</p>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function dashboardHtml() {
+    return '<div class="adm-summary" id="adm-summary">' +
+        summaryCard('레슨 신청', 'lesson', 't_bbs_type_formail 총 건수') +
+        summaryCard('대기 중', 'wait', '아직 처리하지 않은 신청', null, 'tab-pending') +
+        summaryCard('서류 검토 대기', 'verify', '서류 확인 후 인증 승인', null, 'tab-verify-queue', '검토 대기만 보기 →') +
+        summaryCard('선생님', 'teacher', '공개 노출 선생님') +
+        summaryCard('전체 회원', 'member', '가입 회원 전체') +
+        summaryCard('오늘 방문자', 'visit', '누적 –명 · 어제 –명', 'adm-card-visit') +
+      '</div>' +
+      '<div class="adm-tabs" role="tablist" aria-label="관리자 메뉴">' +
+        tabBtn('lessons', '레슨 신청 관리') +
+        tabBtn('teachers', '선생님 관리') +
+        tabBtn('match', '매칭·설정') +
+        tabBtn('calendar', '📅 일정 캘린더') +
+        tabBtn('members', '전체 회원') +
+        tabBtn('sales', '💰 월 매출') +
+        tabBtn('notices', '📌 공지사항') +
+      '</div>' +
+      '<div id="adm-panel"></div>' +
+      '<div id="adm-pwd"></div>';
+  }
+
+  function summaryCard(label, key, hint, cls, action, goText) {
+    const inner = '<span class="adm-card-label">' + esc(label) + '</span>' +
+      '<b class="adm-card-value" id="adm-count-' + key + '">–</b>' +
+      '<span class="adm-card-hint" id="adm-count-' + key + '-hint">' + esc(hint) + '</span>';
+    if (!action) return '<div class="adm-card' + (cls ? ' ' + cls : '') + '">' + inner + '</div>';
+    return '<button class="adm-card is-clickable' + (cls ? ' ' + cls : '') + '" type="button" data-admin-action="' + esc(action) + '" aria-label="' + esc(label + ' 건만 보기') + '">' + inner +
+      '<span class="adm-card-go" aria-hidden="true">' + esc(goText || '대기 건만 보기 →') + '</span></button>';
+  }
+  function tabBtn(key, label) {
+    return '<button class="adm-tab" type="button" role="tab" data-admin-action="tab" data-tab="' + key + '" aria-selected="false">' + esc(label) + '</button>';
+  }
+
+  function paintCounts() {
+    apiGet('t_bbs_type_formail', ['select=bd_idx', 'limit=1']).then((r) => setCount('lesson', r.total)).catch(() => {});
+    apiGet('t_bbs_type_formail', ['select=bd_idx', 'limit=1', 'bd_stage=eq.' + enc('신규문의')]).then((r) => setCount('wait', r.total)).catch(() => {});
+    apiGet('t_member', ['select=m_user_no', 'limit=1', 'm_lesson_yn=eq.1']).then((r) => setCount('teacher', r.total)).catch(() => {});
+    apiGet('t_member', ['select=m_user_no', 'limit=1', 'm_lesson_yn=eq.0', 'm_subject_1=not.is.null', 'm_teacher_type=not.is.null']).then((r) => {
+      inactiveCount = r.total;
+      const el = document.getElementById('adm-count-teacher-hint');
+      if (el) el.textContent = '공개 노출 · 비활성 ' + num(r.total) + '명은 관리자에서 조회';
+      paintInactiveHints();
+    }).catch(() => {});
+    apiGet('t_member', ['select=m_user_no', 'limit=1']).then((r) => setCount('member', r.total)).catch(() => {});
+    /* 서류 검토 대기: 서류 사진 O · 인증 배지 OFF · 탈퇴 아님 (목록 필터 ‘검토 대기’와 같은 기준) */
+    apiGet('t_member', ['select=m_user_no', 'limit=1', 'm_verify_photo_path=not.is.null',
+      'm_verified=not.is.true', 'm_status=not.in.' + enc('(탈퇴,탈퇴요청)')])
+      .then((r) => setCount('verify', r.total)).catch(() => {});
+    paintVisitStats();
+  }
+  /* 오늘·누적·어제 방문자 — 공개 화면에는 표시하지 않고 관리자 화면에서만 보여 준다 */
+  function paintVisitStats() {
+    apiRpc('ln_admin_visit_stats').then((r) => {
+      const today = Number((r && r.today_count) || 0);
+      const yesterday = Number((r && r.yesterday_count) || 0);
+      const total = Number((r && r.total_count) || 0);
+      const v = document.getElementById('adm-count-visit');
+      if (v) v.textContent = num(today) + '명';
+      const h = document.getElementById('adm-count-visit-hint');
+      if (h) h.textContent = '누적 ' + num(total) + '명 · 어제 ' + num(yesterday) + '명';
+    }).catch(() => { /* 방문 통계를 못 불러와도 다른 카드·목록은 그대로 동작 */ });
+  }
+  function setCount(key, v) {
+    const el = document.getElementById('adm-count-' + key);
+    if (el) el.textContent = num(v);
+  }
+
+  /* ---------- tabs & panels ---------- */
+  function switchTab(tab, force) {
+    if (tab !== state.tab) dropDetailHistory();
+    state.tab = tab;
+    document.querySelectorAll('[data-admin-action="tab"]').forEach((b) => {
+      const on = b.dataset.tab === tab;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', String(on));
+      if (on && b.parentElement) {
+        const rail = b.parentElement;
+        const left = b.offsetLeft - (rail.clientWidth - b.offsetWidth) / 2;
+        rail.scrollLeft = Math.max(0, left);
+      }
+    });
+    const panel = document.getElementById('adm-panel');
+    if (!panel) return;
+    if (!force) paintVisitStats();
+    panel.innerHTML = tab === 'lessons' ? lessonsPanel()
+      : tab === 'teachers' ? teachersPanel()
+      : tab === 'match' ? matchPanel()
+      : tab === 'calendar' ? calendarPanel()
+      : tab === 'sales' ? salesPanel()
+      : tab === 'notices' ? noticesPanel()
+      : membersPanel();
+    if (tab === 'lessons') { loadLessons(force); }
+    else if (tab === 'teachers') { loadTeachers(force); }
+    else if (tab === 'match') { loadMatchPanel(); }
+    else if (tab === 'calendar') { loadCalendar(force); }
+    else if (tab === 'sales') { loadSales(force); }
+    else if (tab === 'notices') { loadAdminNotices(); }
+    else { loadMembers(force); }
+    paintInactiveHints();
+  }
+
+  function toolbar(idPrefix, q, extra) {
+    return '<div class="adm-toolbar">' +
+      '<div class="field-inline grow adm-search">' +
+        '<input class="input" id="' + idPrefix + '-q" type="search" value="' + esc(q) + '" placeholder="' + esc(extra.placeholder) + '" aria-label="' + esc(extra.placeholder) + '" />' +
+      '</div>' +
+      (extra.select || '') +
+      '<button class="btn btn-primary btn-sm" type="button" data-admin-action="' + idPrefix + '-search">검색</button>' +
+      (q || extra.dirty ? '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="' + idPrefix + '-reset">초기화</button>' : '') +
+    '</div>';
+  }
+
+  function optionHtml(value, label, selected) {
+    return '<option value="' + esc(value) + '"' + (String(value) === String(selected) ? ' selected' : '') + '>' + esc(label) + '</option>';
+  }
+  function selectHtml(id, options, value, cls, disabled) {
+    return '<select class="input ' + (cls || '') + '" id="' + id + '"' + (disabled ? ' disabled' : '') + '>' +
+      options.map((o) => optionHtml(o[0], o[1], value)).join('') + '</select>';
+  }
+  const PIANO_FILTERS = [
+    { code: '1:3', label: '클래식피아노', kinds: [1, 3] },
+    { code: '1:4', label: '실용음악피아노 (재즈)', kinds: [4, 5, 6] },
+    { code: '1:2', label: '오르간', kinds: [2] },
+  ];
+  const KIND_GROUPS = {};
+  PIANO_FILTERS.forEach((p) => { KIND_GROUPS[p.code] = { s: 1, kinds: p.kinds }; });
+
+  function kindOptionsInner(subject, value) {
+    let html = optionHtml('', '악기 전체', value);
+    const groups = subject ? [Number(subject)] : [1, 2, 3, 4, 5];
+    groups.forEach((s) => {
+      html += '<optgroup label="' + esc(API.SUBJECT[s] || '') + '">';
+      if (s === 1) {
+        PIANO_FILTERS.forEach((p) => { html += optionHtml(p.code, p.label, value); });
+      } else {
+        Object.keys(API.KIND[s]).forEach((k) => {
+          html += optionHtml(s + ':' + k, API.KIND[s][k], value);
+        });
+      }
+      html += '</optgroup>';
+    });
+    return html;
+  }
+  function kindSelectHtml(id, subject, value) {
+    return '<select class="input adm-finput" id="' + id + '">' + kindOptionsInner(subject, value) + '</select>';
+  }
+  function sigunguValues(kind) {
+    const s = state[kind];
+    const seen = {};
+    const out = [];
+    if (!s.sido) return out;
+    (s.all || []).forEach((x) => {
+      let v = '';
+      if (kind === 'teacher') { if (residentSido(x, s.sido)) v = String(x.m_sigungu_1 || '').trim(); }
+      else if (sidoTextHit(x._areaRaw, s.sido)) v = lessonSigungu(x);
+      if (v && v.length <= 20 && !seen[v]) { seen[v] = 1; out.push(v); }
+    });
+    out.sort((a, b) => a.localeCompare(b, 'ko'));
+    return out;
+  }
+  function sigunguOptionsInner(kind) {
+    const s = state[kind];
+    if (!s.sido) return optionHtml('', '시·도 먼저 선택', '');
+    let html = optionHtml('', '구·군 전체', s.sigungu);
+    sigunguValues(kind).forEach((v) => { html += optionHtml(v, v, s.sigungu); });
+    return html;
+  }
+  function sigunguSelectHtml(id, kind) {
+    const disabled = !state[kind].sido;
+    return '<select' + (disabled ? ' disabled' : '') + ' class="input adm-finput" id="' + id + '">' + sigunguOptionsInner(kind) + '</select>';
+  }
+  function fcell(label, inner) {
+    return '<label class="adm-f"><span>' + esc(label) + '</span>' + inner + '</label>';
+  }
+  function statusOptions(value) {
+    return [['', '상태 전체']].concat(STATUS.map((st) => [st, stageText(st)])).concat([['숨김', '숨김']]).map((o) => optionHtml(o[0], o[1], value)).join('');
+  }
+
+  function lessonsPanel() {
+    const s = state.lesson;
+    /* 2026-12-11 — 선생님 관리 탭과 같은 방식: 상세를 열면 이 감싸개만 숨기고 상세만 보여 준다.
+       (목록 DOM 은 그대로 살아 있어 닫으면 검색·필터·페이지·스크롤이 그대로 돌아온다) */
+    return '<div class="adm-listwrap" id="adm-lesson-listwrap">' +
+      '<div class="adm-filter-card">' +
+      '<div class="adm-toolbar">' +
+        '<div class="field-inline grow adm-search"><input class="input" id="adm-lesson-q" type="search" value="' + esc(s.q) + '" placeholder="이름·연락처·지역·악기 검색" aria-label="레슨 신청 검색" /></div>' +
+        '<select class="input adm-select" id="adm-lesson-status" aria-label="진행 상태 필터">' + statusOptions(s.status) + '</select>' +
+        '<button class="btn btn-primary btn-sm" type="button" data-admin-action="adm-lesson-search">검색</button>' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="adm-lesson-reset">필터 초기화</button>' +
+      '</div>' +
+      '<div class="adm-fgrid adm-fgrid-5">' +
+        fcell('성별', selectHtml('adm-l-sex', [['', '전체'], ['2', '여자'], ['1', '남자']], s.sex, 'adm-finput')) +
+        fcell('과목', selectHtml('adm-l-subject', [['', '전체 과목'], ['1', '피아노'], ['2', '클래식악기'], ['3', '국악'], ['4', '실용음악'], ['5', '음악이론']], s.subject, 'adm-finput')) +
+        fcell('세부 악기', kindSelectHtml('adm-l-kind', s.subject, s.kind)) +
+        fcell('시·도', selectHtml('adm-l-sido', [['', '전체']].concat(SIDO.map((d) => [d.key, d.key])), s.sido, 'adm-finput')) +
+        fcell('구·군', sigunguSelectHtml('adm-l-sigungu', 'lesson')) +
+      '</div>' +
+    '</div>' +
+      '<p class="adm-note">조건에 맞는 레슨 신청 <b id="adm-lesson-total">–</b>건 <span id="adm-lesson-scope" class="adm-dim"></span></p>' +
+      '<div class="adm-activebar" id="adm-lesson-activebar"></div>' +
+      '<div class="adm-list" id="adm-lesson-list"><div class="list-loading">불러오는 중…</div></div>' +
+      '<div class="adm-pager" id="adm-lesson-pager"></div>' +
+      '</div>' +
+      '<div id="adm-lesson-detail"></div>';
+  }
+
+  function teachersPanel() {
+    const s = state.teacher;
+    /* 2026-12-11 — 선생님 상세를 열면 이 감싸개만 숨기고 상세만 보여 준다(목록은 그대로 살아 있어 검색·필터·페이지가 남는다) */
+    return '<div class="adm-listwrap" id="adm-teacher-listwrap">' +
+      '<div class="adm-filter-card">' +
+      '<div class="adm-toolbar">' +
+        '<div class="field-inline grow adm-search"><input class="input" id="adm-teacher-q" type="search" value="' + esc(s.q) + '" placeholder="실명·연락처·카톡·전공·과목·지역 검색" aria-label="선생님 검색" /></div>' +
+        '<button class="btn btn-primary btn-sm" type="button" data-admin-action="adm-teacher-search">검색</button>' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="adm-teacher-reset">필터 초기화</button>' +
+        '<button class="btn btn-soft btn-sm" type="button" data-admin-action="adm-teacher-refresh">↻ 목록 새로고침</button>' +
+        '<button class="btn btn-soft btn-sm" type="button" data-admin-action="teacher-csv" data-status="미확인">미확인 선생님 현행화 링크 CSV</button>' +
+        '<button class="btn btn-soft btn-sm" type="button" data-admin-action="teacher-csv" data-status="비활성">비활성 선생님 현행화 링크 CSV</button>' +
+      '</div>' +
+      '<div class="adm-fgrid">' +
+        fcell('활동 구분', selectHtml('adm-t-statusf', [['', '전체 (활성+비활성)'], ['active', '활성 (공개)'], ['inactive', '비활성 (미공개)'], ['미확인', '미확인'], ['휴식', '휴식'], ['탈퇴요청', '탈퇴요청']], s.status, 'adm-finput')) +
+        fcell('성별', selectHtml('adm-t-sex', [['', '전체'], ['2', '여자'], ['1', '남자']], s.sex, 'adm-finput')) +
+        fcell('과목', selectHtml('adm-t-subject', [['', '전체 과목'], ['1', '피아노'], ['2', '클래식악기'], ['3', '국악'], ['4', '실용음악'], ['5', '음악이론']], s.subject, 'adm-finput')) +
+        fcell('세부 악기', kindSelectHtml('adm-t-kind', s.subject, s.kind)) +
+        fcell('시·도', selectHtml('adm-t-sido', [['', '전체']].concat(SIDO.map((d) => [d.key, d.key])), s.sido, 'adm-finput')) +
+        fcell('구·군', sigunguSelectHtml('adm-t-sigungu', 'teacher')) +
+        fcell('동·지역명', '<input class="input adm-finput" id="adm-t-dong" type="search" value="' + esc(s.dong) + '" placeholder="예: 송도, 판교, 잠실" aria-label="동·지역명" />') +
+        fcell('전공 인증', selectHtml('adm-t-verified', [['', '전체'], ['queue', '검토 대기'], ['y', '인증'], ['n', '미인증']], s.verified, 'adm-finput')) +
+        fcell('현행화 여부', selectHtml('adm-t-prof', [['', '전체'], ['done', '현행화 완료'], ['done_unverified', '현행화 완료 · 미인증'], ['undone', '현행화 미완료']], s.prof, 'adm-finput')) +
+        fcell('경력', selectHtml('adm-t-career', [['', '전체'], ['3', '3년 이상'], ['5', '5년 이상']], s.career, 'adm-finput')) +
+        fcell('학력·구분', selectHtml('adm-t-edu', [['', '전체'], ['college', '대졸 이상'], ['grad', '대학원']], s.edu, 'adm-finput')) +
+        fcell('레슨 대상', selectHtml('adm-t-target', [['', '전체'], ['kid', '유아·초등'], ['teen', '중·고등'], ['adult', '성인·취미'], ['exam', '입시·전공']], s.target, 'adm-finput')) +
+      '</div>' +
+      '<div class="adm-frow">' +
+        '<label class="adm-check"><input type="checkbox" id="adm-t-broad"' + (s.includeBroad ? ' checked' : '') + ' /> <span>‘전체/협의’ 선생님도 포함</span></label>' +
+        '<span class="adm-fhint">끄면 선택한 구·동이 명시된 선생님만, 켜면 ‘인천 전체’·‘지역 협의’ 선생님까지 함께 봅니다.</span>' +
+      '</div>' +
+    '</div>' +
+      '<p class="adm-note">조건에 맞는 선생님 <b id="adm-teacher-total">–</b>명 <span id="adm-teacher-scope" class="adm-dim"></span> <span id="adm-teacher-new" class="adm-dim"></span> <span class="adm-dim">· 공개 목록(#/teachers)에는 활성 선생님만 나옵니다.</span></p>' +
+      '<div class="adm-activebar" id="adm-teacher-activebar" hidden></div>' +
+      '<div id="adm-verify-queue"></div>' +
+      '<div class="adm-list" id="adm-teacher-list"><div class="list-loading">불러오는 중…</div></div>' +
+      '<div class="adm-pager" id="adm-teacher-pager"></div>' +
+      '<div id="adm-verify-req"></div>' +
+      '</div>' +
+      '<div id="adm-teacher-detail"></div>';
+  }
+
+  function membersPanel() {
+    const s = state.member;
+    return toolbar('adm-member', s.q, { placeholder: '이름·아이디·연락처·이메일 검색' }) +
+      '<p class="adm-note">전체 회원 <b id="adm-member-total">–</b>명 · 최근 접속 순</p>' +
+      '<div class="adm-list" id="adm-member-list"><div class="list-loading">불러오는 중…</div></div>' +
+      '<div class="adm-pager" id="adm-member-pager"></div>' +
+      '<div id="adm-member-detail"></div>';
+  }
+
+  /* ---------- lessons ---------- */
+  async function loadLessons(force) {
+    const s = state.lesson;
+    const list = document.getElementById('adm-lesson-list');
+    if (!list) return;
+    if (s.all && !force) { applyLessonFilters(); return; }
+    list.innerHTML = '<div class="list-loading">불러오는 중…</div>';
+    try {
+      /* 지원 집계는 목록과 동시에 받는다. 집계가 늦거나 실패해도 목록은 그대로 뜬다. */
+      const parts = await Promise.all([
+        apiGetAll('t_bbs_type_formail', ['select=' + LESSON_LIST_SELECT, 'order=bd_reg_date.desc.nullslast,bd_idx.desc']),
+        loadLessonSupport().catch(() => null),
+      ]);
+      const rows = parts[0];
+      s.all = rows.map(prepareLesson);
+      applyLessonFilters();
+    } catch (err) {
+      list.innerHTML = '<div class="adm-empty">' + esc(err.message || '목록을 불러오지 못했습니다.') + '</div>';
+    }
+  }
+
+  function applyLessonFilters(resetPage) {
+    const s = state.lesson;
+    if (resetPage) s.page = 1;
+    const rows = (s.all || []).filter(lessonMatches);
+    s.total = rows.length;
+    const pages = Math.max(1, Math.ceil(rows.length / PAGE));
+    if (s.page > pages) s.page = pages;
+    s.rows = rows.slice((s.page - 1) * PAGE, s.page * PAGE);
+    paintLessons();
+    paintLessonActiveBar();
+  }
+
+  /* 지금 어떤 상태로 걸러 보고 있는지 한 줄로 보여 주고, ‘전체 보기’로 바로 빠져나오게 한다. */
+  function statusLabel(st) {
+    return st === '신규문의' ? '대기 중(신규문의)' : st === '숨김' ? '숨김' : stageText(st);
+  }
+  function paintLessonActiveBar() {
+    const box = document.getElementById('adm-lesson-activebar');
+    if (!box) return;
+    const s = state.lesson;
+    if (!s.status) { box.innerHTML = ''; box.hidden = true; return; }
+    box.hidden = false;
+    box.innerHTML = '<span class="adm-activebar-chip">' + esc(statusLabel(s.status)) + ' 상태만 보는 중</span>' +
+      '<span class="adm-dim">전체 ' + num((s.all || []).length) + '건 중 ' + num(s.total) + '건</span>' +
+      '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="adm-lesson-clearbar">전체 보기</button>';
+  }
+
+  function paintLessons() {
+    const s = state.lesson;
+    const list = document.getElementById('adm-lesson-list');
+    if (!list) return;
+    const totalEl = document.getElementById('adm-lesson-total');
+    if (totalEl) totalEl.textContent = num(s.total);
+    const scope = document.getElementById('adm-lesson-scope');
+    if (scope) scope.textContent = lessonFilterActive() ? '· 전체 ' + num((s.all || []).length) + '건 중' : '· 최신 신청 순';
+    if (!s.rows.length) {
+      list.innerHTML = '<div class="adm-empty">조건에 맞는 레슨 신청이 없습니다.</div>';
+    } else {
+      list.innerHTML = '<div class="adm-row adm-row-head adm-row-lesson">' +
+          '<span>신청자</span><span>연락처</span><span>과목</span><span>지역</span><span>신청일</span><span>지원</span><span>상태</span><span class="adm-rowselcell-head">상태 변경</span>' +
+        '</div>' + s.rows.map((r) => {
+        return '<div class="adm-lesson-item">' +
+          '<div class="adm-row adm-row-lesson" data-admin-action="lesson-open" data-id="' + r.bd_idx + '">' +
+          '<span class="adm-name"><button class="adm-name-btn" type="button" data-admin-action="lesson-open" data-id="' + r.bd_idx + '" aria-label="' + esc(dash(r.bd_writer)) + ' 님 신청 상세 열기">' + esc(dash(r.bd_writer)) + '</button></span>' +
+          '<span class="adm-mono">' + esc(dash(r.bd_cell)) + '</span>' +
+          '<span>' + esc(lessonSubject(r)) + '</span>' +
+          '<span class="adm-addr">' + esc([r.bd_addr_1, r.bd_addr_2].filter(Boolean).join(' ').slice(0, 26) || '-') + '</span>' +
+          '<span class="adm-date">' + esc(dateOf(r.bd_reg_date)) + '</span>' +
+          '<span class="adm-actcell">' + actBadgeHtml(r) + '</span>' +
+          '<span>' + (r.bd_hidden ? '<span class="adm-st adm-hold">숨김</span> ' : '') + (r.bd_companion_yn ? '<span class="adm-st adm-ref">동반</span> ' : '') + (isSampleLesson(r) ? '<span class="adm-st adm-ref" title="공개 화면에는 표시되지 않는 예시 글입니다">샘플</span> ' : '') + statusChip(statusOf(r)) + '</span>' +
+          '<span class="adm-rowselcell">' + inlineStatusSelect(statusOf(r), r.bd_idx) +
+            '<button class="adm-rowdel adm-danger" type="button" data-admin-action="lesson-delete-row" data-id="' + esc(r.bd_idx) + '"' +
+              ' aria-label="레슨 신청 #' + esc(r.bd_idx) + ' 삭제" title="상세에 들어가지 않고 바로 삭제">삭제</button>' +
+          '</span>' +
+          '</div>' + actPanelHtml(r.bd_idx) +
+        '</div>';
+      }).join('');
+    }
+    paintPager('lesson', s, () => loadLessons());
+    /* 펼쳐 둔 카드 중 아직 내역을 못 받은 건은 다시 불러온다(필터·상태 변경으로 목록을 다시 그린 경우) */
+    Object.keys(lessonActOpen).forEach((id) => { if (lessonActOpen[id] && !lessonActCache[id]) loadLessonAct(id); });
+  }
+
+  /* ---------- 레슨 카드의 ‘지원’ 배지 · 펼침 패널 ---------- */
+  function actBadgeHtml(r) {
+    const a = supportOf(r.bd_idx);
+    const open = lessonActOpen[String(r.bd_idx)];
+    if (!a) {
+      return '<span class="adm-actbtn is-none" title="지원 내역을 불러오지 못했습니다">💬 <span class="adm-actbtn-word">지원 </span>–</span>';
+    }
+    const cls = 'adm-actbtn' + (a.n ? ' has' : ' is-none') + (open ? ' open' : '');
+    const title = a.n
+      ? '지원 댓글 ' + a.c + '개 · 홈페이지 직접 지원 ' + a.w + '명 — 눌러서 내역 보기'
+      : '아직 지원한 선생님이 없습니다 — 눌러서 확인';
+    return '<button class="' + cls + '" type="button" data-admin-action="lesson-act" data-id="' + esc(r.bd_idx) + '"' +
+      ' aria-expanded="' + (open ? 'true' : 'false') + '" aria-controls="adm-act-' + esc(r.bd_idx) + '" title="' + esc(title) + '">' +
+      '💬 <span class="adm-actbtn-word">지원 </span>' + (a.n ? '<b>' + num(a.n) + '</b>' : '<span class="adm-actbtn-none">없음</span>') +
+      '<span class="adm-actbtn-caret" aria-hidden="true">▾</span></button>';
+  }
+
+  function actPanelHtml(id) {
+    const key = String(id);
+    if (!lessonActOpen[key]) return '';
+    return '<div class="adm-actpanel" id="adm-act-' + esc(key) + '">' + actPanelBody(key) + '</div>';
+  }
+
+  function actPanelBody(id) {
+    const data = lessonActCache[id];
+    if (!data) return '<div class="list-loading">지원 내역을 불러오는 중…</div>';
+    const cs = data.c || [];
+    const ws = data.w || [];
+    let html = '<div class="adm-actpanel-head">' +
+      '<b>지원 댓글 ' + num(cs.length) + '개</b>' +
+      '<span class="adm-dim">· 홈페이지 직접 지원 ' + num(ws.length) + '명</span>' +
+      '<button class="btn btn-ghost btn-sm adm-actpanel-open" type="button" data-admin-action="lesson-open" data-id="' + esc(id) + '">신청 상세 열기 →</button>' +
+      '</div>';
+    if (!cs.length && !ws.length) {
+      return html + '<p class="adm-actpanel-empty">아직 지원한 선생님이 없습니다. 선생님이 레슨 상세에서 지원하면 이 자리에 바로 표시됩니다.</p>';
+    }
+    if (cs.length) {
+      html += '<div class="adm-actlist">' + cs.map((c) =>
+        '<div class="adm-comment"><div class="adm-comment-head"><b>' + esc(dash(c.bc_writer)) + '</b>' +
+          '<span>' + esc(dateOf(c.bc_reg_date)) + ' · 지원 댓글</span></div>' +
+          '<p>' + esc(c.bc_comment || '') + '</p></div>').join('') + '</div>';
+    }
+    if (ws.length) {
+      html += '<div class="adm-actlist">' + ws.map((w) => {
+        const meta = [w.apply_phone_display || '', w.apply_days ? '가능 ' + w.apply_days : ''].filter(Boolean).join(' · ');
+        return '<div class="adm-comment"><div class="adm-comment-head"><b>' + esc(dash(w.apply_name)) + '</b>' +
+          '<span>' + esc(dateOf(w.created_at)) + ' · 홈페이지 직접 지원</span></div>' +
+          (meta ? '<p class="adm-actmeta">' + esc(meta) + '</p>' : '') +
+          (w.apply_note ? '<p>' + esc(w.apply_note) + '</p>' : '') + '</div>';
+      }).join('') + '</div>';
+    }
+    return html;
+  }
+
+  async function loadLessonAct(id) {
+    const key = String(id);
+    try {
+      const res = await Promise.all([
+        apiGet('t_bbs_comment', ['select=bc_idx,bc_writer,bc_comment,bc_reg_date', 'bd_idx=eq.' + encodeURIComponent(key), 'bm_bbs_code=eq.8', 'order=bc_reg_date.asc,bc_idx.asc', 'limit=100']),
+        apiGet('ln_match_candidates', ['select=id,apply_name,apply_phone_display,apply_days,apply_note,created_at', 'lesson_no=eq.' + encodeURIComponent(key), 'apply_source=eq.web', 'order=created_at.asc', 'limit=50']),
+      ]);
+      lessonActCache[key] = { c: res[0].rows || [], w: res[1].rows || [] };
+    } catch (err) {
+      lessonActCache[key] = { c: [], w: [], failed: true };
+    }
+    const box = document.getElementById('adm-act-' + key);
+    if (box) box.innerHTML = lessonActCache[key].failed
+      ? '<div class="adm-actpanel-head"><b>지원 내역</b></div><p class="adm-actpanel-empty">지원 내역을 불러오지 못했습니다. 잠시 뒤 다시 펼쳐 주세요.</p>'
+      : actPanelBody(key);
+    paintLessonActBadge(key);
+  }
+
+  /* 상세 내역을 받은 뒤 그 카드의 개수 배지를 실제 값으로 맞춘다(집계 누락 대비) */
+  function paintLessonActBadge(key) {
+    const data = lessonActCache[key];
+    const row = (state.lesson.rows || []).filter((r) => String(r.bd_idx) === key)[0];
+    if (!data || data.failed || !row) return;
+    const cell = document.querySelector('.adm-actcell [data-admin-action="lesson-act"][data-id="' + key + '"]');
+    if (!cell) return;
+    const n = (data.c || []).length + (data.w || []).length;
+    const b = cell.querySelector('b');
+    if (b) b.textContent = num(n);
+    else if (n) {
+      const none = cell.querySelector('.adm-actbtn-none');
+      if (none) none.outerHTML = '<b>' + num(n) + '</b>';
+      cell.classList.remove('is-none');
+      cell.classList.add('has');
+    }
+  }
+
+  function toggleLessonAct(id, btn) {
+    const key = String(id);
+    const host = btn ? btn.closest('.adm-lesson-item') : null;
+    if (lessonActOpen[key]) {
+      delete lessonActOpen[key];
+      const box = document.getElementById('adm-act-' + key);
+      if (box) box.remove();
+      if (btn) { btn.classList.remove('open'); btn.setAttribute('aria-expanded', 'false'); }
+      return;
+    }
+    lessonActOpen[key] = true;
+    if (btn) { btn.classList.add('open'); btn.setAttribute('aria-expanded', 'true'); }
+    if (!host) return;
+    const div = document.createElement('div');
+    div.className = 'adm-actpanel';
+    div.id = 'adm-act-' + key;
+    div.innerHTML = actPanelBody(key);
+    host.appendChild(div);
+    if (!lessonActCache[key]) loadLessonAct(key);
+  }
+
+  function lessonDetailHtml(r) {
+    const names = API.parseNames(r.bd_etc_data);
+    const phone = String(r.bd_cell || '').trim();
+    const addr = [r.bd_addr_1, r.bd_addr_2].filter(Boolean).join(' ');
+    return '<button class="adm-back-link" type="button" data-admin-action="detail-close" data-tab="lessons">← 레슨 신청 목록</button>' +
+    '<div class="adm-detail card">' +
+      '<div class="adm-detail-head">' +
+        '<div><span class="adm-detail-kicker">레슨 신청 #' + esc(r.bd_idx) + '</span>' +
+          '<h2>' + esc(dash(r.bd_writer)) + ' 님 <span id="adm-hidden-state">' + (r.bd_hidden ? '<span class="adm-st adm-hold">숨김</span>' : '<span class="adm-st adm-done">공개</span>') + '</span>' +
+            (isSampleLesson(r) ? ' <span class="adm-st adm-ref">샘플</span>' : '') + '</h2>' +
+          '<p>' + esc(lessonSubject(r)) + ' · ' + esc(dateOf(r.bd_reg_date)) + ' 접수</p></div>' +
+        '<button class="adm-close" type="button" data-admin-action="detail-close" data-tab="lessons" aria-label="상세 닫기">✕</button>' +
+      '</div>' +
+      (isSampleLesson(r) ? '<div style="margin-top:14px;padding:12px 14px;border-radius:12px;background:#fdeaf5;color:#7d1250;font-size:12.5px;line-height:1.65">관리자 전용 표시 — 실제 학부모 신청이 아닌 <b>예시(샘플) 글</b>입니다. 공개 화면(#/lessons·홈·레슨 상세)에는 샘플 표시가 노출되지 않습니다.<br><span style="color:#a1166b">' + esc(String(r.bd_admin_memo || '')) + '</span></div>' : '') +
+      '<div class="adm-status-row">' +
+        '<label for="adm-status-select"><b>진행 상태</b></label>' +
+        '<select class="input adm-select" id="adm-status-select" data-admin-action="status-set" data-id="' + esc(r.bd_idx) + '">' +
+          statusListWith(statusOf(r)).map((st) => '<option value="' + esc(st) + '"' + (statusOf(r) === st ? ' selected' : '') + '>' + esc(stageText(st)) + '</option>').join('') +
+        '</select>' +
+        '<span class="adm-save-hint" id="adm-status-hint"></span>' +
+      '</div>' +
+      '<div class="adm-manage-row">' +
+        '<div><b>게시글 관리</b><p>글 수정으로 신청 내용을 고치고, 숨김 처리하면 공개 목록·홈·상세에서 바로 사라집니다. 삭제는 되돌릴 수 없습니다.</p></div>' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="lesson-edit" data-id="' + esc(r.bd_idx) + '">글 수정</button>' +
+        '<button class="btn ' + (r.bd_hidden ? 'btn-primary' : 'btn-ghost') + ' btn-sm" type="button" data-admin-action="lesson-hide" data-id="' + esc(r.bd_idx) + '" data-next="' + (r.bd_hidden ? 'false' : 'true') + '">' +
+          (r.bd_hidden ? '다시 공개하기' : '숨김 처리') + '</button>' +
+        '<button class="btn btn-ghost btn-sm adm-danger" type="button" data-admin-action="lesson-delete-ask" data-id="' + esc(r.bd_idx) + '">삭제</button>' +
+      '</div>' +
+      '<div id="adm-delete-confirm"></div>' +
+      '<div id="adm-lesson-edit"></div>' +
+      '<div class="adm-block adm-match-block" id="adm-match-block"><div class="list-loading">매칭 정보를 불러오는 중…</div></div>' +
+      '<dl class="adm-fields">' +
+        field('신청자 실명', esc(dash(r.bd_writer))) +
+        field('휴대폰', phoneLinks(phone)) +
+        field('카카오톡 ID', esc(dash(r.bd_kakao_id))) +
+        field('이메일', r.bd_email ? '<a href="mailto:' + esc(r.bd_email) + '">' + esc(r.bd_email) + '</a>' : '') +
+        field('상세주소', esc(addr || '-') + (r.bd_post_1 ? ' <span class="adm-dim">(' + esc(r.bd_post_1) + ')</span>' : '')) +
+        field('희망 과목', esc(lessonSubject(r)) + (names.subject_name1 ? ' <span class="adm-dim">(' + esc(names.subject_name1) + ')</span>' : '')) +
+        field('학년', esc(dash(API.label(API.SCHOLARSHIP, r.bd_scholarship)))) +
+        field('동반 신청', r.bd_companion_yn
+          ? '<span class="adm-st adm-ref">동반 신청</span>' + (r.bd_companion_note ? ' <span class="adm-dim">' + esc(r.bd_companion_note) + '</span>' : '')
+          : '<span class="adm-dim">미신청</span>') +
+        field('레슨 목적', esc(dash(API.label(API.PURPOSE, r.bd_purpose)))) +
+        field('성별·출생', (r.bd_sex === 1 ? '남' : r.bd_sex === 2 ? '여' : '-') + ' / ' + esc(dash(r.bd_birth_year))) +
+        field('레슨 형태', esc(dash(r.bd_lesson_form))) +
+        field('횟수·시간', esc(dash(API.label(API.LESSON_CNT, r.bd_lesson_cnt))) + ' / ' + esc(dash(API.label(API.LESSON_MIN, r.bd_lesson_min)))) +
+        field('희망 요일', esc(dash(r.bd_hope_day))) +
+        field('악기 보유', esc(dash(r.bd_inst_owned))) +
+        field('시작 희망', esc(dash(r.bd_start_when))) +
+        field('희망 장소', esc(dash(r.bd_hope_place)) + (r.bd_hope_place_etc ? ' <span class="adm-dim">(' + esc(r.bd_hope_place_etc) + ')</span>' : '')) +
+        field('수준', esc(dash(API.label(API.STUDY_LEVEL, r.bd_study_level)))) +
+        field('연락 가능 시간', esc(dash(r.bd_contact_time))) +
+      '</dl>' +
+      '<div class="adm-block"><h3>신청 본문</h3><p class="adm-content">' + (r.bd_content ? esc(r.bd_content) : '<span class="adm-dim">작성된 내용이 없습니다.</span>') + '</p></div>' +
+      '<div class="adm-block"><h3>지원 댓글</h3><div id="adm-comments"><span class="adm-dim">불러오는 중…</span></div></div>' +
+    '</div>';
+  }
+
+  async function openLesson(id, opt) {
+    const box = document.getElementById('adm-lesson-detail');
+    if (!box) return;
+    markDetailOpen('lesson', id, opt);
+    state.lesson.open = Number(id);
+    setLessonDetailMode(true);
+    box.innerHTML = '<div class="list-loading">신청 상세를 불러오는 중…</div>';
+    try {
+      const res = await apiGet('t_bbs_type_formail', ['select=*', 'bd_idx=eq.' + encodeURIComponent(id), 'limit=1']);
+      const row = res.rows[0];
+      if (!row) throw new Error('해당 신청을 찾을 수 없습니다. (권한이 없거나 삭제된 글)');
+      state.lesson.row = row;
+      box.innerHTML = lessonDetailHtml(row);
+      box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      loadComments(row.bd_idx);
+      loadMatch(row.bd_idx);
+    } catch (err) {
+      box.innerHTML = '<div class="adm-empty">' + esc(err.message || '상세를 불러오지 못했습니다.') + '</div>';
+    }
+  }
+
+  async function loadComments(bdIdx) {
+    const box = document.getElementById('adm-comments');
+    if (!box) return;
+    try {
+      const res = await apiGet('t_bbs_comment', ['select=bc_idx,bc_writer,bc_comment,bc_reg_date,bm_bbs_code', 'bd_idx=eq.' + encodeURIComponent(bdIdx), 'bm_bbs_code=eq.8', 'order=bc_reg_date.asc', 'limit=50']);
+      box.innerHTML = res.rows.length
+        ? res.rows.map((c) => '<div class="adm-comment"><div class="adm-comment-head"><b>' + esc(dash(c.bc_writer)) + '</b>' +
+            '<span>' + esc(dateOf(c.bc_reg_date)) + ' · 지원 댓글</span></div>' +
+            '<p>' + esc(c.bc_comment || '') + '</p></div>').join('')
+        : '<span class="adm-dim">등록된 지원 댓글이 없습니다.</span>';
+    } catch (err) {
+      box.innerHTML = '<span class="adm-dim">댓글을 불러오지 못했습니다.</span>';
+    }
+  }
+
+  async function toggleLessonHidden(id, next, btn) {
+    const on = next === 'true';
+    if (btn) btn.disabled = true;
+    try {
+      await apiPatch('t_bbs_type_formail', 'bd_idx=eq.' + encodeURIComponent(id), { bd_hidden: on });
+      (state.lesson.all || []).forEach((x) => { if (String(x.bd_idx) === String(id)) x.bd_hidden = on; });
+      const st = document.getElementById('adm-hidden-state');
+      if (st) st.innerHTML = on ? '<span class="adm-st adm-hold">숨김</span>' : '<span class="adm-st adm-done">공개</span>';
+      if (btn) {
+        btn.dataset.next = on ? 'false' : 'true';
+        btn.textContent = on ? '다시 공개하기' : '숨김 처리';
+        btn.className = 'btn ' + (on ? 'btn-primary' : 'btn-ghost') + ' btn-sm';
+      }
+      toastAdmin(on ? '숨김 처리했습니다. 공개 화면에서 사라집니다.' : '다시 공개했습니다.');
+      applyLessonFilters();
+    } catch (err) {
+      toastAdmin(err.message || '숨김 상태를 저장하지 못했습니다.');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  /* 2026-12-14 — 목록 행에서 바로 삭제 (상세 화면에 들어가지 않고)
+     상세 삭제와 같은 DELETE 호출을 쓰되, 실수 방지를 위해 한 번 더 확인한다. */
+  function askDeleteLessonRow(id, btn) {
+    const row = (state.lesson.all || []).find((x) => String(x.bd_idx) === String(id));
+    const who = row && row.bd_writer ? '‘' + row.bd_writer + '’ 님의 ' : '';
+    if (!window.confirm('레슨 신청 #' + id + ' (' + who + '신청)을(를) 완전히 삭제할까요?\n삭제한 글은 되돌릴 수 없습니다. 잠시 감추려면 신청 상세에서 ‘숨김 처리’를 사용하세요.')) return;
+    deleteLesson(id, btn);
+  }
+
+  function askDeleteLesson(id) {
+    const box = document.getElementById('adm-delete-confirm');
+    if (!box) return;
+    box.innerHTML = '<div class="adm-confirm" role="alertdialog" aria-label="레슨 신청 삭제 확인">' +
+      '<b>레슨 신청 #' + esc(id) + '을(를) 완전히 삭제할까요?</b>' +
+      '<p>삭제한 글은 되돌릴 수 없습니다. 잠시 감추려면 ‘숨김 처리’를 사용하세요.</p>' +
+      '<div class="adm-confirm-actions">' +
+        '<button class="btn btn-primary btn-sm adm-danger" type="button" data-admin-action="lesson-delete-ok" data-id="' + esc(id) + '">삭제 확정</button>' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="lesson-delete-cancel">취소</button>' +
+      '</div></div>';
+    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  async function deleteLesson(id, btn) {
+    if (btn) btn.disabled = true;
+    try {
+      const res = await authFetch('/rest/v1/t_bbs_type_formail?bd_idx=eq.' + encodeURIComponent(id), {
+        method: 'DELETE',
+        headers: { Prefer: 'return=representation' },
+      });
+      if (!res.ok) throw new Error('삭제하지 못했습니다. (HTTP ' + res.status + ')');
+      const rows = await res.json().catch(() => []);
+      if (Array.isArray(rows) && rows.length === 0) throw new Error('이미 삭제되었거나 삭제 권한이 없습니다.');
+      const s = state.lesson;
+      s.all = (s.all || []).filter((x) => String(x.bd_idx) !== String(id));
+      delete lessonActOpen[String(id)];
+      delete lessonActCache[String(id)];
+      /* 지금 열려 있는 상세가 이 글이면 상세를 닫고 목록으로 돌아간다(다른 글의 상세는 그대로 둔다) */
+      if (String(s.open) === String(id)) clearDetailBox('lesson');
+      applyLessonFilters();
+      paintCounts();
+      toastAdmin('레슨 신청 #' + id + '을(를) 삭제했습니다.');
+    } catch (err) {
+      toastAdmin(err.message || '삭제하지 못했습니다.');
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  /* ---------- lesson edit (글 수정) ---------- */
+  const DAY_LIST = ['월', '화', '수', '목', '금', '토', '일'];
+  const splitMulti = (v) => String(v == null ? '' : v).split(',').map((x) => x.trim()).filter(Boolean);
+  const joinMulti = (arr) => arr.join(', ');
+  const numOrNull = (v) => { const n = parseInt(v, 10); return isNaN(n) ? null : n; };
+  const codeOrNull = (v) => { const s = String(v == null ? '' : v).trim(); return s === '' ? null : s; };
+  const editVal = (id) => { const el = document.getElementById(id); return el ? el.value : ''; };
+
+  function ef(label, inner, wide) {
+    return '<div class="adm-ef' + (wide ? ' adm-ef-wide' : '') + '"><span>' + esc(label) + '</span>' + inner + '</div>';
+  }
+  function editSubjectHtml(id, value) {
+    let html = optionHtml('', '과목 선택', value);
+    [1, 2, 3, 4, 5].forEach((s) => { html += optionHtml(s, API.SUBJECT[s], value); });
+    return '<select class="input" id="' + id + '">' + html + '</select>';
+  }
+  function editKindOptions(subject, kind) {
+    const s = Number(subject) || 0;
+    if (!s) return '<option value="">과목 먼저 선택</option>';
+    let html = '<option value="">악기 선택</option>';
+    Object.keys(API.KIND[s]).forEach((k) => {
+      html += '<option value="' + s + ':' + k + '"' + (String(kind) === String(k) ? ' selected' : '') + '>' + esc(API.KIND[s][k]) + '</option>';
+    });
+    return html;
+  }
+  function editKindHtml(id, subject, kind) {
+    const s = Number(subject) || 0;
+    return '<select class="input" id="' + id + '"' + (s ? '' : ' disabled') + '>' + editKindOptions(subject, kind) + '</select>';
+  }
+  function editChipsHtml(name, options, current) {
+    const chosen = splitMulti(current);
+    const all = options.slice();
+    chosen.forEach((v) => { if (all.indexOf(v) < 0) all.push(v); });
+    return '<div class="adm-chips">' + all.map((v) =>
+      '<label class="adm-chip"><input type="checkbox" data-edit-chip="' + name + '" data-val="' + esc(v) + '"' + (chosen.indexOf(v) >= 0 ? ' checked' : '') + ' />' + esc(v) + '</label>'
+    ).join('') + '</div>';
+  }
+  function editSelectHtml(id, map, value, emptyLabel) {
+    return '<select class="input" id="' + id + '">' + optionHtml('', emptyLabel || '선택 안 함', value == null ? '' : value) +
+      Object.keys(map).map((k) => optionHtml(k, map[k], value)).join('') + '</select>';
+  }
+  function chipValues(name) {
+    const out = [];
+    document.querySelectorAll('[data-edit-chip="' + name + '"]').forEach((el) => { if (el.checked) out.push(el.dataset.val); });
+    return out;
+  }
+
+  function lessonEditHtml(r) {
+    return '<form class="adm-edit" id="adm-lesson-edit-form" data-id="' + esc(r.bd_idx) + '" novalidate>' +
+      '<div class="adm-edit-head"><b>글 내용 수정</b>' +
+        '<span>신청자 정보·주소·희망 조건·본문을 고칩니다. 저장하면 목록·상세와 공개 화면(마스킹 뷰)에 바로 반영됩니다.</span></div>' +
+      '<div class="adm-edit-grid">' +
+        ef('신청자 이름', '<input class="input" id="adm-e-name" type="text" maxlength="20" value="' + esc(r.bd_writer || '') + '" required />') +
+        ef('성별', '<select class="input" id="adm-e-sex">' + optionHtml('', '선택 안 함', r.bd_sex == null ? '' : r.bd_sex) +
+          optionHtml('1', '남자', r.bd_sex) + optionHtml('2', '여자', r.bd_sex) + '</select>') +
+        ef('출생연도', '<input class="input" id="adm-e-birth" type="text" inputmode="numeric" maxlength="4" placeholder="예: 2013" value="' + esc(r.bd_birth_year || '') + '" />') +
+        ef('휴대폰', '<input class="input" id="adm-e-phone" type="tel" maxlength="20" placeholder="010-0000-0000" value="' + esc(r.bd_cell || '') + '" />') +
+        ef('카카오톡 ID', '<input class="input" id="adm-e-kakao" type="text" maxlength="50" value="' + esc(r.bd_kakao_id || '') + '" />') +
+        ef('이메일', '<input class="input" id="adm-e-email" type="email" maxlength="100" value="' + esc(r.bd_email || '') + '" />') +
+        ef('학년', editSelectHtml('adm-e-scholarship', API.SCHOLARSHIP, r.bd_scholarship)) +
+        ef('레슨 목적', editSelectHtml('adm-e-purpose', API.PURPOSE, r.bd_purpose)) +
+        ef('우편번호', '<input class="input" id="adm-e-post" type="text" inputmode="numeric" maxlength="10" value="' + esc(r.bd_post_1 || '') + '" />') +
+        ef('주소', '<input class="input" id="adm-e-addr1" type="text" maxlength="200" value="' + esc(r.bd_addr_1 || '') + '" />', true) +
+        ef('상세주소', '<input class="input" id="adm-e-addr2" type="text" maxlength="100" value="' + esc(r.bd_addr_2 || '') + '" />', true) +
+        ef('희망 과목 1', editSubjectHtml('adm-e-subject1', r.bd_subject_1)) +
+        ef('세부 악기 1', editKindHtml('adm-e-kind1', r.bd_subject_1, r.bd_subject_kind_1)) +
+        ef('희망 과목 2 (없으면 비움)', editSubjectHtml('adm-e-subject2', r.bd_subject_2)) +
+        ef('세부 악기 2', editKindHtml('adm-e-kind2', r.bd_subject_2, r.bd_subject_kind_2)) +
+        ef('레슨 장소', editChipsHtml('place', API.PLACES, r.bd_hope_place), true) +
+        ef('장소 기타', '<input class="input" id="adm-e-place-etc" type="text" maxlength="100" placeholder="예: ○○문화센터" value="' + esc(r.bd_hope_place_etc || '') + '" />', true) +
+        ef('레슨 형태', editChipsHtml('form', API.FORMS, r.bd_lesson_form), true) +
+        ef('희망 요일', editChipsHtml('day', DAY_LIST, r.bd_hope_day), true) +
+        ef('레슨 횟수', editSelectHtml('adm-e-count', API.LESSON_CNT, r.bd_lesson_cnt)) +
+        ef('레슨 시간', editSelectHtml('adm-e-min', API.LESSON_MIN, r.bd_lesson_min)) +
+        ef('학업 수준', editSelectHtml('adm-e-study', API.STUDY_LEVEL, r.bd_study_level)) +
+        ef('연락 가능 시간', '<input class="input" id="adm-e-contact" type="text" maxlength="200" value="' + esc(r.bd_contact_time || '') + '" />') +
+        ef('신청 본문', '<textarea class="input" id="adm-e-content" maxlength="4000" rows="8">' + esc(r.bd_content || '') + '</textarea>', true) +
+      '</div>' +
+      '<div class="adm-edit-err" id="adm-edit-err" role="alert" hidden></div>' +
+      '<div class="adm-edit-actions">' +
+        '<button class="btn btn-primary btn-sm" type="submit" id="adm-edit-save">저장</button>' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="lesson-edit-cancel">취소</button>' +
+        '<span class="adm-fhint">진행 상태·숨김 설정은 그대로 유지됩니다.</span>' +
+      '</div>' +
+    '</form>';
+  }
+
+  function startLessonEdit(id) {
+    const r = state.lesson.row;
+    if (!r || String(r.bd_idx) !== String(id)) return;
+    const detail = document.querySelector('#adm-lesson-detail .adm-detail');
+    const box = document.getElementById('adm-lesson-edit');
+    if (!detail || !box) return;
+    if (document.getElementById('adm-lesson-edit-form')) {
+      box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const cur = document.getElementById('adm-e-name');
+      if (cur) setTimeout(() => cur.focus({ preventScroll: true }), 60);
+      return;
+    }
+    box.innerHTML = lessonEditHtml(r);
+    detail.classList.add('adm-editing');
+    box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const first = document.getElementById('adm-e-name');
+    if (first) setTimeout(() => first.focus({ preventScroll: true }), 80);
+  }
+
+  function cancelLessonEdit() {
+    const detail = document.querySelector('#adm-lesson-detail .adm-detail');
+    const box = document.getElementById('adm-lesson-edit');
+    if (box) box.innerHTML = '';
+    if (detail) detail.classList.remove('adm-editing');
+  }
+
+  function editError(msg) {
+    const el = document.getElementById('adm-edit-err');
+    if (!el) { toastAdmin(msg); return; }
+    el.textContent = msg;
+    el.hidden = false;
+    el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  async function saveLessonEdit(form, btn) {
+    const r = state.lesson.row || {};
+    const id = form.getAttribute('data-id');
+    const name = editVal('adm-e-name').trim();
+    if (!name) return editError('신청자 이름을 입력해 주세요.');
+    if (name.length > 20) return editError('이름은 20자 이내로 입력해 주세요.');
+    const phone = editVal('adm-e-phone').trim();
+    if (!/^0[0-9]{8,10}$/.test(phone.replace(/[^0-9]/g, ''))) return editError('휴대폰 번호를 확인해 주세요. (예: 010-0000-0000)');
+    const email = editVal('adm-e-email').trim();
+    if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return editError('이메일 형식을 확인해 주세요.');
+    const birth = editVal('adm-e-birth').trim();
+    if (birth && !/^(19|20)[0-9]{2}$/.test(birth)) return editError('출생연도는 4자리 숫자로 입력해 주세요. (예: 2013)');
+    const s1 = editVal('adm-e-subject1');
+    if (!s1) return editError('희망 과목 1을 선택해 주세요.');
+    if (String(s1) !== String(r.bd_subject_1) && !editVal('adm-e-kind1')) return editError('세부 악기 1을 선택해 주세요.');
+    const kindOf = (v) => { const b = String(v || '').split(':'); return b.length === 2 && b[1] !== '' ? parseInt(b[1], 10) : null; };
+    const s2 = editVal('adm-e-subject2');
+    if (s2 && String(s2) !== String(r.bd_subject_2 == null ? '' : r.bd_subject_2) && !editVal('adm-e-kind2')) return editError('세부 악기 2를 선택해 주세요.');
+    const body = {
+      bd_writer: name,
+      bd_subject: name + ' 님의 레슨신청 입니다.',
+      bd_sex: numOrNull(editVal('adm-e-sex')),
+      bd_birth_year: codeOrNull(birth),
+      bd_cell: phone,
+      bd_kakao_id: codeOrNull(editVal('adm-e-kakao')),
+      bd_email: codeOrNull(email),
+      bd_post_1: codeOrNull(editVal('adm-e-post')),
+      bd_addr_1: codeOrNull(editVal('adm-e-addr1')),
+      bd_addr_2: codeOrNull(editVal('adm-e-addr2')),
+      bd_scholarship: numOrNull(editVal('adm-e-scholarship')),
+      bd_purpose: numOrNull(editVal('adm-e-purpose')),
+      bd_subject_1: numOrNull(s1),
+      bd_subject_kind_1: kindOf(editVal('adm-e-kind1')),
+      bd_subject_2: numOrNull(s2),
+      bd_subject_kind_2: s2 ? kindOf(editVal('adm-e-kind2')) : null,
+      bd_hope_place: joinMulti(chipValues('place')) || null,
+      bd_hope_place_etc: codeOrNull(editVal('adm-e-place-etc')),
+      bd_lesson_form: joinMulti(chipValues('form')) || null,
+      bd_hope_day: joinMulti(chipValues('day')) || null,
+      bd_lesson_cnt: numOrNull(editVal('adm-e-count')),
+      bd_lesson_min: numOrNull(editVal('adm-e-min')),
+      bd_study_level: numOrNull(editVal('adm-e-study')),
+      bd_contact_time: codeOrNull(editVal('adm-e-contact')),
+      bd_content: codeOrNull(editVal('adm-e-content')),
+    };
+    if (r.bd_etc_data) {
+      const d = API.parseNames(r.bd_etc_data);
+      if (body.bd_subject_1) d.subject_name1 = API.instrumentLabel(body.bd_subject_1, body.bd_subject_kind_1); else delete d.subject_name1;
+      if (body.bd_subject_2) d.subject_name2 = API.instrumentLabel(body.bd_subject_2, body.bd_subject_kind_2); else delete d.subject_name2;
+      body.bd_etc_data = Object.keys(d).length ? JSON.stringify(d) : null;
+    }
+    if (btn) { btn.disabled = true; btn.textContent = '저장 중…'; }
+    try {
+      await apiPatch('t_bbs_type_formail', 'bd_idx=eq.' + encodeURIComponent(id), body);
+      const s = state.lesson;
+      const i = (s.all || []).findIndex((x) => String(x.bd_idx) === String(id));
+      if (i >= 0) s.all[i] = prepareLesson(Object.assign({}, s.all[i], body));
+      cancelLessonEdit();
+      applyLessonFilters();
+      await openLesson(id, { history: false });
+      toastAdmin('레슨 신청 #' + id + '의 내용을 수정했습니다.');
+    } catch (err) {
+      editError(err.message || '저장하지 못했습니다.');
+      if (btn) { btn.disabled = false; btn.textContent = '저장'; }
+    }
+  }
+
+  /* ---------- teachers ---------- */
+  async function loadTeachers(force) {
+    const s = state.teacher;
+    const list = document.getElementById('adm-teacher-list');
+    if (!list) return;
+    if (s.all && !force) { applyTeacherFilters(); return; }
+    s.loading = true;
+    list.innerHTML = '<div class="list-loading">선생님 목록을 불러오는 중…</div>';
+    try {
+      /* 활성(공개) 선생님 + 비활성(미공개) 선생님 계정을 함께 불러옵니다.
+         비활성은 과목(m_subject_1)·선생님 구분(m_teacher_type)이 있는 예전 선생님 계정만 대상입니다. */
+      const order = 'order=m_visit_date.desc.nullslast,m_user_no.desc';
+      const active = await apiGetAll('t_member', ['select=' + TEACHER_LIST_SELECT, 'm_lesson_yn=eq.1', order]);
+      const inactive = await apiGetAll('t_member', ['select=' + TEACHER_LIST_SELECT, 'm_lesson_yn=eq.0', 'm_subject_1=not.is.null', 'm_teacher_type=not.is.null', order]);
+      const all = active.concat(inactive);
+      all.sort((a, b) => {
+        const da = a.m_visit_date ? String(a.m_visit_date) : '';
+        const db = b.m_visit_date ? String(b.m_visit_date) : '';
+        if (da !== db) return da < db ? 1 : -1;
+        return Number(b.m_user_no) - Number(a.m_user_no);
+      });
+      s.all = all.map(prepareTeacher);
+      s.loadedAt = Date.now();
+      s.fresh = all.filter(isNewTeacher).length;
+      applyTeacherFilters();
+    } catch (err) {
+      list.innerHTML = '<div class="adm-empty">' + esc(err.message || '목록을 불러오지 못했습니다.') + '</div>';
+    } finally { s.loading = false; }
+  }
+
+  function applyTeacherFilters(resetPage) {
+    const s = state.teacher;
+    if (resetPage) s.page = 1;
+    const rows = (s.all || []).filter(teacherMatches);
+    /* 현행화 ‘완료’ 필터를 걸면 현행화 날짜 최신순 — ‘전체’·‘미완료’일 때는 기본 정렬(최근 접속 순) 유지 */
+    if (s.prof === 'done' || s.prof === 'done_unverified') {
+      rows.sort((a, b) => {
+        const ta = profileTime(a);
+        const tb = profileTime(b);
+        if (ta !== tb) return tb - ta;
+        return Number(b.m_user_no) - Number(a.m_user_no);
+      });
+    }
+    s.total = rows.length;
+    const pages = Math.max(1, Math.ceil(rows.length / PAGE));
+    if (s.page > pages) s.page = pages;
+    s.rows = rows.slice((s.page - 1) * PAGE, s.page * PAGE);
+    paintTeachers();
+  }
+
+  function paintTeachers() {
+    const s = state.teacher;
+    const list = document.getElementById('adm-teacher-list');
+    if (!list) return;
+    const totalEl = document.getElementById('adm-teacher-total');
+    if (totalEl) totalEl.textContent = num(s.total);
+    const scope = document.getElementById('adm-teacher-scope');
+    if (scope) scope.textContent = teacherFilterActive() ? '· 전체 ' + num((s.all || []).length) + '명 중' : '· 최근 접속 순 (활성·비활성 전체)';
+    const newEl = document.getElementById('adm-teacher-new');
+    if (newEl) newEl.innerHTML = s.fresh ? '· <b style="color:var(--violet-700)">새로 등록 ' + num(s.fresh) + '명</b> (최근 24시간)' : '';
+    if (!s.rows.length) {
+      list.innerHTML = '<div class="adm-empty">조건에 맞는 선생님이 없습니다.' + (teacherFilterActive() ? ' ‘전체/협의’ 포함을 켜거나 조건을 줄여 보세요.' : '') + '</div>';
+    } else {
+      list.innerHTML = '<div class="adm-row adm-row-head adm-row-teacher">' +
+          '<span>선생님</span><span>연락처</span><span>레슨 가능 지역</span><span>학력·출신학교</span><span>전공과목</span><span>가입일 · 최근 접속</span><span class="adm-rowselcell-head">서류·인증</span>' +
+        '</div>' + s.rows.map((r) => {
+        const phone = phoneOf(r, ['m_cell_1', 'm_cell_2', 'm_cell_3']);
+        const area = lessonAreaOf(r);
+        const edu = eduOf(r);
+        const major = majorOf(r);
+        const majorMain = major.major || (major.instrument ? major.instrument : '-');
+        const majorSubParts = [];
+        if (major.grad) majorSubParts.push('대학원 ' + major.grad);
+        if (major.major && major.instrument && major.instrument !== major.major) majorSubParts.push(major.instrument);
+        const extraList = extraInstrumentsOf(r);
+        if (extraList.length) majorSubParts.push('추가 ' + extraList.join('·'));
+        const majorSub = majorSubParts.join(' · ') || (major.major || major.grad ? '' : '전공 미기재');
+        const queued = verifyQueueRow(r);
+        const prof = hasProfileUpdate(r) ? profShort(r.m_profile_updated_at) : '';
+        const legacyDoc = hasLegacyDoc(r);
+        return '<div class="adm-row adm-row-teacher" data-prof="' + (prof ? '1' : '0') + '" data-legacy-doc="' + (legacyDoc ? '1' : '0') + '" data-admin-action="teacher-open" data-id="' + r.m_user_no + '">' +
+          '<span class="adm-name"><button class="adm-name-btn" type="button" data-admin-action="teacher-open" data-id="' + r.m_user_no + '" aria-label="' + esc(dash(r.m_name)) + ' 선생님 상세 열기">' + esc(dash(r.m_name)) + '</button>' +
+            (isNewTeacher(r) ? ' <span class="adm-st adm-new">NEW</span>' : '') +
+            (r.m_verified ? ' <span class="adm-st adm-done">✓ 인증</span>' : '') +
+            (prof ? ' <span class="adm-st adm-prof" title="프로필 현행화 ' + esc(profDay(r.m_profile_updated_at)) + '">현행화 ' + esc(prof) + '</span>' : '') +
+            (queued ? ' <span class="adm-st adm-ing">서류 검토</span>' : '') +
+            (r.m_referrer_name ? ' <span class="adm-st adm-ref" title="추천인: ' + esc(r.m_referrer_name + (r.m_referrer_major ? ' · ' + r.m_referrer_major : '')) + '">추천인</span>' : '') +
+            (isInactive(r) ? ' <span class="adm-st adm-hold">비활성</span>' : '') +
+            (r.m_status && r.m_status !== '활성' && !(isInactive(r) && r.m_status === '비활성') ? ' <span class="adm-st adm-wait">' + esc(r.m_status) + '</span>' : '') +
+            (birthLine(birthOf(r)) ? '<span class="adm-birth" title="생년월일 ' + esc(birthLine(birthOf(r))) + ' · 관리자 전용">' + esc(birthLine(birthOf(r))) + '</span>' : '') + '</span>' +
+          '<span class="adm-mono">' + esc(dash(phone)) + '</span>' +
+          '<span class="adm-addr" title="' + esc(area) + '">' + esc(area ? area.slice(0, 34) : '-') + '</span>' +
+          cell2(edu.type ? (edu.type + (edu.grade ? ' · ' + edu.grade : '')) : '-', edu.schools.join(' → '), edu.type + (edu.grade ? ' · ' + edu.grade : '') + (edu.schools.length ? ' · ' + edu.schools.join(' → ') : '')) +
+          cell2(majorMain, majorSub, majorMain + (majorSub ? ' · ' + majorSub : '')) +
+          cell2(dateOf(r.m_access_date), '최근 ' + dateOf(r.m_visit_date), '가입일 ' + dateOf(r.m_access_date) + ' · 최근 접속일 ' + dateOf(r.m_visit_date)) +
+          '<span class="adm-rowselcell adm-doccell">' +
+            (legacyDoc
+              ? '<button class="adm-st adm-legacy-doc" type="button" data-admin-action="teacher-doc-open" data-focus="legacy" data-id="' + r.m_user_no + '" title="구 홈페이지 학력·경력 서류 있음 · 눌러서 상세에서 확인" aria-label="' + esc(dash(r.m_name)) + ' 선생님 구 홈페이지 학력·경력 서류 열기">구서류</button>'
+              : '') +
+            (queued
+              ? '<button class="btn btn-primary adm-approve" type="button" data-admin-action="verify-approve" data-id="' + r.m_user_no + '" aria-label="' + esc(dash(r.m_name)) + ' 선생님 인증 승인">✓ 인증 승인</button>'
+              : (r.m_verified === true ? '<span class="adm-st adm-done">✓ 인증</span>' : '<span class="adm-dim">-</span>')) +
+          '</span>' +
+        '</div>';
+      }).join('');
+    }
+    paintPager('teacher', s, () => loadTeachers());
+    paintTeacherActiveBar();
+    paintVerifyQueue();
+    paintVerifyReq();
+  }
+
+  /* 필터 안내 — ‘검토 대기’·‘현행화’만 보고 있을 때 한 줄로 알리고 바로 빠져나오게 한다. */
+  function paintTeacherActiveBar() {
+    const box = document.getElementById('adm-teacher-activebar');
+    if (!box) return;
+    const s = state.teacher;
+    let html = '';
+    if (s.verified === 'queue') {
+      html += '<span class="adm-activebar-chip">전공 인증 ‘검토 대기’만 보는 중</span>' +
+        '<span class="adm-dim">서류 사진이 올라온 미인증 선생님 · 전체 ' + num((s.all || []).length) + '명 중 ' + num(s.total) + '명</span>' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="adm-teacher-clearbar">전체 보기</button>';
+    }
+    if (s.prof === 'undone') {
+      html += '<span class="adm-activebar-chip">현행화 미완료</span>' +
+        '<span class="adm-dim">프로필을 아직 현행화하지 않은 선생님 ' + num(s.total) + '명 · 최근 접속 순</span>' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="adm-teacher-clearprof">현행화 필터 해제</button>';
+    } else if (s.prof) {
+      html += '<span class="adm-activebar-chip">' + (s.prof === 'done_unverified' ? '현행화 완료 · 미인증' : '현행화 완료') + ' 최신순</span>' +
+        '<span class="adm-dim">프로필을 현행화한 선생님 ' + num(s.total) + '명 · 날짜 최신순으로 보는 중</span>' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="adm-teacher-clearprof">현행화 필터 해제</button>';
+    }
+    box.hidden = !html;
+    box.innerHTML = html;
+  }
+
+  /* 서류 검토 대기 — 사진을 바로 보고 [✓ 인증 승인] 한 번으로 배지를 켠다. */
+  function paintVerifyQueue() {
+    const box = document.getElementById('adm-verify-queue');
+    if (!box) return;
+    const rows = (state.teacher.all || []).filter(verifyQueueRow);
+    if (!rows.length) { box.innerHTML = ''; return; }
+    const shown = rows.slice(0, 12);
+    box.innerHTML = '<div class="adm-docq">' +
+      '<div class="adm-docq-head"><b>서류 검토 대기</b> <span class="adm-st adm-wait">' + num(rows.length) + '명</span>' +
+        '<span class="adm-dim">학력증명 서류 사진이 올라왔습니다. 사진을 확인하고 [✓ 인증 승인] 한 번으로 배지를 켜세요.</span></div>' +
+      shown.map((r) => '<div class="adm-docq-row">' +
+        '<span class="adm-docq-thumb" id="adm-doc-thumb-' + esc(r.m_user_no) + '"><span class="adm-dim">…</span></span>' +
+        '<span class="adm-docq-who"><b>' + esc(dash(r.m_name)) + ' 선생님 <span class="adm-dim">· 회원번호 ' + esc(r.m_user_no) + '</span></b>' +
+          '<span>' + esc(teacherSubject(r)) + ' · 신청 ' + esc(dateOf(r.m_verify_at)) + '</span></span>' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="teacher-open" data-id="' + esc(r.m_user_no) + '">상세</button>' +
+        '<button class="btn btn-primary adm-approve" type="button" data-admin-action="verify-approve" data-id="' + esc(r.m_user_no) + '">✓ 인증 승인</button>' +
+      '</div>').join('') +
+      (rows.length > shown.length ? '<p class="adm-dim" style="margin:8px 0 0;font-size:12px">12명까지만 미리 보입니다. [전공 인증 → 검토 대기] 필터에서 모두 볼 수 있습니다.</p>' : '') +
+      '</div>';
+    shown.forEach((r) => loadSignedPhotoInto(r.m_verify_photo_path, 'adm-doc-thumb-' + r.m_user_no, '인증 서류 사진 미리보기'));
+  }
+
+  /* 미인증 선생님 — 인증 요청 문구를 한 번에 복사할 수 있는 관리자 전용 목록 */
+  /* ✓ 인증 요청 카톡 문구 복사 — 미인증 선생님 전체를 30명씩 페이지로 넘겨 본다.
+     2026-12-13 제이(@jei338) 요청: 30명에서 잘리던 목록에 이전/다음 페이지를 붙여 끝까지 볼 수 있게. */
+  const VERIFY_REQ_PAGE = 30;
+  let verifyReqPage = 1;
+  let verifyReqSig = '';
+
+  function verifyReqRows() {
+    const all = state.teacher.all || [];
+    /* 현재 걸린 필터(과목·지역·이름 등)에 맞는 미인증 선생님만 보여 준다 */
+    const base = teacherFilterActive() ? all.filter(teacherMatches) : all;
+    return base.filter((r) => !r.m_verified && !isInactive(r));
+  }
+
+  function paintVerifyReq() {
+    const box = document.getElementById('adm-verify-req');
+    if (!box) return;
+    const rows = verifyReqRows();
+    if (!rows.length) { box.innerHTML = ''; verifyReqSig = ''; return; }
+    /* 검색·필터가 바뀌어 대상이 달라지면 1페이지부터. 같은 목록이면 보던 페이지를 유지한다. */
+    const sig = rows.length + '|' + rows.slice(0, 3).map((r) => r.m_user_no).join(',') + '|' +
+      rows.slice(-3).map((r) => r.m_user_no).join(',');
+    if (sig !== verifyReqSig) { verifyReqSig = sig; verifyReqPage = 1; }
+    const pages = Math.max(1, Math.ceil(rows.length / VERIFY_REQ_PAGE));
+    if (verifyReqPage > pages) verifyReqPage = 1;
+    if (verifyReqPage < 1) verifyReqPage = 1;
+    const start = (verifyReqPage - 1) * VERIFY_REQ_PAGE;
+    const shown = rows.slice(start, start + VERIFY_REQ_PAGE);
+    const wasOpen = !!box.querySelector('details[open]');
+    const pager = pages <= 1 ? '' :
+      '<div class="adm-verify-pager">' +
+        '<span class="adm-dim">' + num(start + 1) + '~' + num(start + shown.length) + ' / ' + num(rows.length) + '명</span>' +
+        '<span class="adm-dim">' + verifyReqPage + ' / ' + pages + '페이지</span>' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="verify-req-page" data-page="' + (verifyReqPage - 1) + '"' +
+          (verifyReqPage === 1 ? ' disabled' : '') + '>‹ 이전</button>' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="verify-req-page" data-page="' + (verifyReqPage + 1) + '"' +
+          (verifyReqPage === pages ? ' disabled' : '') + '>다음 ›</button>' +
+      '</div>';
+    box.innerHTML = '<details class="adm-verify-req card"' + (wasOpen ? ' open' : '') + '>' +
+      '<summary><b>✓ 인증 요청 카톡 문구 복사</b> <span class="adm-st adm-wait">미인증 ' + num(rows.length) + '명</span>' +
+        '<span class="adm-dim">— 선생님 이름·본인 전용 링크가 자동으로 채워집니다 (자동 발송 없음 · 복사·문자만)</span></summary>' +
+      '<div class="adm-verify-req-body">' +
+        '<p class="adm-dim" style="margin:8px 0 4px;font-size:12px">목록의 검색·필터가 그대로 적용됩니다. 30명씩 페이지로 넘겨 보거나, [전공 인증 → 미인증]·이름 검색으로 좁혀 주세요.</p>' +
+        shown.map((r) => '<div class="adm-verify-req-row">' +
+          '<span class="adm-name">' + esc(dash(r.m_name)) +
+            (birthLine(birthOf(r)) ? ' <span class="adm-birth">' + esc(birthLine(birthOf(r))) + '</span>' : '') + '</span>' +
+          '<span class="adm-dim">' + esc(teacherSubject(r)) + '</span>' +
+          '<button class="btn btn-soft btn-sm" type="button" data-admin-action="teacher-verify-copy" data-id="' + esc(r.m_user_no) + '">인증 요청 카톡 복사</button>' +
+          '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="teacher-verify-sms" data-id="' + esc(r.m_user_no) + '">문자</button>' +
+          '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="teacher-open" data-id="' + esc(r.m_user_no) + '">상세</button>' +
+        '</div>').join('') +
+        pager +
+      '</div></details>';
+  }
+
+  /* 관리자 전용: 비공개 버킷의 서명 URL(10분)로만 사진 열람 */
+  async function signPhotoUrl(path) {
+    const seg = String(path).split('/').map(encodeURIComponent).join('/');
+    const res = await authFetch('/storage/v1/object/sign/teacher-photos/' + seg, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expiresIn: 600 }),
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const d = await res.json();
+    const rel = d.signedURL || d.signedUrl || '';
+    if (!rel) throw new Error('no signed url');
+    return API.BASE + '/storage/v1' + rel;
+  }
+  async function loadTeacherPhoto(path, boxId, altText) {
+    const box = document.getElementById(boxId || 'adm-teacher-photo');
+    if (!box || !path) return;
+    try {
+      const src = await signPhotoUrl(path);
+      if (!box.isConnected) return;
+      box.innerHTML = '<a href="' + esc(src) + '" target="_blank" rel="noopener">' +
+          '<img src="' + esc(src) + '" alt="' + esc(altText || '선생님 프로필 사진 (관리자 전용)') + '" style="max-width:220px;max-height:220px;border-radius:14px;border:1px solid var(--line-2)" />' +
+        '</a><p class="adm-dim" style="margin:6px 0 0;font-size:11.5px">비공개 사진 · 관리자만 열람 (링크 10분 유효)</p>';
+    } catch (err) {
+      if (box.isConnected) box.innerHTML = '<span class="adm-dim">사진을 불러오지 못했습니다. (파일이 삭제되었거나 권한이 없습니다)</span>';
+    }
+  }
+  /* 서류 검토 대기 미리보기용 작은 썹네일 */
+  async function loadSignedPhotoInto(path, boxId, altText) {
+    const box = document.getElementById(boxId);
+    if (!box || !path) return;
+    try {
+      const src = await signPhotoUrl(path);
+      if (!box.isConnected) return;
+      box.innerHTML = '<a href="' + esc(src) + '" target="_blank" rel="noopener" title="사진 크게 보기">' +
+        '<img src="' + esc(src) + '" alt="' + esc(altText || '인증 서류 사진 (관리자 전용)') + '" /></a>';
+    } catch (err) {
+      if (box.isConnected) box.innerHTML = '<span class="adm-dim" style="font-size:11px">사진 없음</span>';
+    }
+  }
+
+  function verifyMethodLabel(m) {
+    return { docs: '서류 사진 업로드', mail: '대학교 웹메일', link: '연주·레슨 영상 링크', kakao: '카카오톡 채널 전송' }[m] || (m || '-');
+  }
+  function parseAreaText(txt) {
+    return String(txt || '').split(/[,·|\n]/).map((s) => s.trim()).filter(Boolean).map((s) => {
+      const p = s.split(/\s+/);
+      return { sido: p[0] || '', gu: p.slice(1).join(' ') };
+    }).filter((a) => a.sido);
+  }
+  function daysOf(r) {
+    return String((r && r.m_lesson_days) || '').split(/\s*,\s*/).map((s) => s.trim()).filter(Boolean);
+  }
+
+  function teacherEditHtml(r) {
+    const phone = phoneOf(r, ['m_cell_1', 'm_cell_2', 'm_cell_3']);
+    const days = daysOf(r);
+    const b = birthOf(r);
+    const ef = (label, inner, full) => '<label class="adm-f' + (full ? ' adm-f-full' : '') + '"><span>' + esc(label) + '</span>' + inner + '</label>';
+    return '<div class="adm-detail card" id="adm-teacher-edit">' +
+      '<div class="adm-detail-head">' +
+        '<div><span class="adm-detail-kicker">선생님 #' + esc(r.m_user_no) + ' · 정보 수정</span>' +
+          '<h2>' + esc(dash(r.m_name)) + ' 선생님 정보 수정</h2>' +
+          '<p>입력한 값으로 저장됩니다. 비우면 해당 항목은 ‘없음’으로 저장되고, 이름·휴대폰·성별·과목은 비울 수 없습니다.</p></div>' +
+        '<button class="adm-close" type="button" data-admin-action="teacher-edit-cancel" data-id="' + esc(r.m_user_no) + '" aria-label="수정 취소">✕</button>' +
+      '</div>' +
+      '<div class="adm-fgrid">' +
+        ef('이름 (실명)', '<input class="input" id="adm-te-name" type="text" maxlength="20" value="' + esc(r.m_name || '') + '" />') +
+        ef('성별', selectHtml('adm-te-sex', [['1', '남자'], ['2', '여자']], r.m_sex, 'adm-finput')) +
+        ef('생년월일', '<div class="adm-birth-edit">' +
+          selectHtml('adm-te-byear', [['', '연도']].concat(birthYearOptions().map((y) => [String(y), y + '년'])), birthNum(r.m_birth_year) || '', 'adm-finput') +
+          selectHtml('adm-te-bmonth', [['', '월']].concat(Array.from({ length: 12 }, (_, i) => [String(i + 1), (i + 1) + '월'])), birthNum(r.m_birth_month) || '', 'adm-finput') +
+          selectHtml('adm-te-bday', [['', '일']].concat(Array.from({ length: 31 }, (_, i) => [String(i + 1), (i + 1) + '일'])), birthNum(r.m_birth_day) || '', 'adm-finput') +
+          '</div><p class="adm-dim" style="margin:4px 0 0;font-size:11.5px">' + (b.date ? esc(b.date + ' · ' + b.text) : '연도만 입력해도 됩니다. (관리자 전용 · 공개 안 됨)') + '</p>', true) +
+        ef('휴대폰', '<input class="input" id="adm-te-phone" type="tel" value="' + esc(phone === '-' ? '' : phone) + '" placeholder="010-0000-0000" />') +
+        ef('카카오톡 ID', '<input class="input" id="adm-te-kakao" type="text" maxlength="50" value="' + esc(r.m_kakao_id || '') + '" />') +
+        ef('이메일', '<input class="input" id="adm-te-email" type="email" value="' + esc(r.m_email || '') + '" />') +
+        ef('과목', selectHtml('adm-te-subject', Object.keys(API.SUBJECT).map((k) => [k, API.SUBJECT[k]]), r.m_subject_1, 'adm-finput')) +
+        ef('세부 전공 악기', '<select class="input adm-finput" id="adm-te-kind">' + editKindOptions(r.m_subject_1, r.m_subject_kind_1) + '</select>') +
+        ef('악기 표시명', '<input class="input" id="adm-te-instrument" type="text" maxlength="40" value="' + esc(r.m_instrument_name || '') + '" placeholder="예: 실용음악피아노 (재즈)" />') +
+        ef('추가 악기 (선택 · 중복 선택)', '<div class="chip-row" id="adm-te-extra">' +
+          (API.EXTRA_INSTRUMENTS || []).map((n) => '<button type="button" class="chip' + (extraInstrumentsOf(r).indexOf(n) >= 0 ? ' active' : '') + '" data-admin-action="teacher-edit-extra" data-name="' + esc(n) + '">' + esc(n) + '</button>').join('') +
+          '</div><input type="hidden" id="adm-te-extras" value="' + esc(extraInstrumentsOf(r).join(', ')) + '" /><p class="adm-dim" style="margin:4px 0 0;font-size:11.5px">공개 선생님 목록·현행화 링크에 ‘추가 악기’로 표시됩니다.</p>', true) +
+        ef('학력 구분', selectHtml('adm-te-type', Object.keys(API.TEACHER_TYPE).map((k) => [k, API.TEACHER_TYPE[k]]), r.m_teacher_type, 'adm-finput')) +
+        ef('학년', selectHtml('adm-te-grade', [['', '해당 없음'], ['1', '1학년'], ['2', '2학년'], ['3', '3학년'], ['4', '4학년']], r.m_school_grade, 'adm-finput')) +
+        ef('학년 기준연도', '<input class="input" id="adm-te-year" type="number" min="2000" max="2100" value="' + esc(r.m_grade_base_year || '') + '" placeholder="예: 2026" />') +
+        ef('대학교', '<input class="input" id="adm-te-school" type="text" maxlength="60" value="' + esc((API.eduClean ? API.eduClean(r.m_school_2) : r.m_school_2) || '') + '" placeholder="예: 한국예술종합학교" />') +
+        ef('대학교 전공', '<input class="input" id="adm-te-major" type="text" maxlength="60" value="' + esc((API.eduClean ? API.eduClean(r.m_major_2) : r.m_major_2) || (API.eduClean ? API.eduClean(r.m_major_1) : r.m_major_1) || '') + '" placeholder="예: 바이올린" />') +
+        ef('대학원', '<input class="input" id="adm-te-grad" type="text" maxlength="60" value="' + esc((API.eduClean ? API.eduClean(r.m_school_3) : r.m_school_3) || '') + '" placeholder="대학원이 없으면 비워 두세요" />') +
+        ef('대학원 전공', '<input class="input" id="adm-te-gradmajor" type="text" maxlength="60" value="' + esc((API.eduClean ? API.eduClean(r.m_major_3) : r.m_major_3) || '') + '" placeholder="예: 음악교육" />') +
+        ef('학력 기타', '<input class="input" id="adm-te-eduetc" type="text" maxlength="40" value="' + esc(r.m_edu_etc || '') + '" />') +
+        ef('레슨 경력', selectHtml('adm-te-career', [['', '선택 안 함']].concat(Object.keys(API.CAREER).map((k) => [k, API.CAREER[k]])), r.m_career, 'adm-finput')) +
+        ef('레슨 대상', '<input class="input" id="adm-te-student" type="text" maxlength="80" value="' + esc(r.m_lesson_student || '') + '" placeholder="예: 유아·초등" />') +
+        ef('레슨 방식', '<input class="input" id="adm-te-style" type="text" maxlength="80" value="' + esc(r.m_lesson_style || '') + '" placeholder="예: 방문 1:1" />') +
+        ef('희망 장소', '<input class="input" id="adm-te-hope" type="text" maxlength="80" value="' + esc(r.m_hope_place || '') + '" />') +
+        ef('레슨 가능 지역', '<input class="input" id="adm-te-area" type="text" value="' + esc(lessonAreaOf(r) === '-' ? '' : lessonAreaOf(r)) + '" placeholder="예: 서울 강남구, 인천 연수구" />', true) +
+        ef('레슨 가능 요일', '<div class="chip-row" id="adm-te-daypick">' +
+          ['월','화','수','목','금','토','일'].map((d) => '<button type="button" class="chip' + (days.indexOf(d) >= 0 ? ' active' : '') + '" data-admin-action="teacher-edit-day" data-day="' + d + '">' + d + '</button>').join('') +
+          '</div><input type="hidden" id="adm-te-days" value="' + esc(days.join(', ')) + '" />', true) +
+        ef('추천인 성함', '<input class="input" id="adm-te-refname" type="text" maxlength="20" value="' + esc(r.m_referrer_name || '') + '" />') +
+        ef('추천인 전공 악기', '<input class="input" id="adm-te-refmajor" type="text" maxlength="40" value="' + esc(r.m_referrer_major || '') + '" />') +
+        ef('추천인 연락처', '<input class="input" id="adm-te-refphone" type="tel" value="' + esc(r.m_referrer_phone || '') + '" />') +
+      '</div>' +
+      '<div class="field" style="margin-top:14px"><label for="adm-te-intro">자기소개(원문)</label>' +
+        '<textarea class="input" id="adm-te-intro" rows="7" maxlength="2000">' + esc(r.m_etc || '') + '</textarea></div>' +
+      '<div class="field"><label for="adm-te-memo">관리자 메모 (외부 비공개)</label>' +
+        '<textarea class="input" id="adm-te-memo" rows="3" maxlength="2000" placeholder="예: 12/6 통화 완료, 12월 중 매칭 희망">' + esc(r.m_admin_memo || '') + '</textarea></div>' +
+      '<div class="adm-edit-err" id="adm-te-edit-err" role="alert" hidden></div>' +
+      '<div class="adm-edit-actions">' +
+        '<button class="btn btn-primary btn-sm" type="button" data-admin-action="teacher-edit-save" data-id="' + esc(r.m_user_no) + '" id="adm-te-save">저장</button>' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="teacher-edit-cancel" data-id="' + esc(r.m_user_no) + '">취소</button>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function startTeacherEdit(id) {
+    const r = (state.teacher.all || []).find((x) => Number(x.m_user_no) === Number(id));
+    const box = document.getElementById('adm-teacher-detail');
+    if (!box) return;
+    if (!r) { toastAdmin('선생님 정보를 찾지 못했습니다. 목록을 새로고침해 주세요.'); return; }
+    box.innerHTML = teacherEditHtml(r);
+    box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  async function saveTeacherEdit(id, btn) {
+    const val = (elId) => { const el = document.getElementById(elId); return el ? String(el.value || '').trim() : ''; };
+    const errBox = document.getElementById('adm-te-edit-err');
+    const fail = (msg) => {
+      if (errBox) { errBox.hidden = false; errBox.textContent = msg; errBox.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+      toastAdmin(msg);
+    };
+    const kindVal = val('adm-te-kind');
+    const payload = {
+      name: val('adm-te-name'),
+      sex: val('adm-te-sex'),
+      phone: val('adm-te-phone'),
+      kakao: val('adm-te-kakao'),
+      email: val('adm-te-email'),
+      subject: val('adm-te-subject'),
+      instrument: val('adm-te-instrument'),
+      teacher_type: val('adm-te-type'),
+      grade: val('adm-te-grade'),
+      grade_base_year: val('adm-te-year'),
+      school: val('adm-te-school'),
+      grad_school: val('adm-te-grad'),
+      major: val('adm-te-major'),
+      grad_major: val('adm-te-gradmajor'),
+      edu_etc: val('adm-te-eduetc'),
+      career: val('adm-te-career'),
+      lesson_days: val('adm-te-days'),
+      intro: val('adm-te-intro'),
+      lesson_student: val('adm-te-student'),
+      lesson_style: val('adm-te-style'),
+      hope_place: val('adm-te-hope'),
+      referrer_name: val('adm-te-refname'),
+      referrer_major: val('adm-te-refmajor'),
+      referrer_phone: val('adm-te-refphone'),
+      memo: val('adm-te-memo'),
+      birth_year: val('adm-te-byear'),
+      birth_month: val('adm-te-bmonth'),
+      birth_day: val('adm-te-bday'),
+      extra_instruments: String((document.getElementById('adm-te-extras') || {}).value || '').split(/\s*,\s*/).filter(Boolean),
+    };
+    if (kindVal) {
+      const parts = String(kindVal).split(':');
+      payload.kind = parts[1] || '';
+    }
+    const areas = parseAreaText(val('adm-te-area'));
+    if (!areas.length) { fail('레슨 가능 지역을 하나 이상 적어주세요. (예: 서울 강남구)'); return; }
+    const badArea = areas.filter((a) => !SIDO.some((d) => d.key === a.sido));
+    if (badArea.length) { fail('지역은 시·도 이름부터 적어주세요. (예: 서울 강남구) — 확인: ' + badArea.map((a) => a.sido).join(', ')); return; }
+    payload.areas = areas;
+    if (!payload.name) { fail('이름을 적어주세요.'); return; }
+    if (!/^0\d{8,10}$/.test(payload.phone.replace(/[\s()\-]/g, ''))) { fail('휴대폰 번호 형식을 확인해주세요. (예: 010-0000-0000)'); return; }
+    if (payload.email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(payload.email)) { fail('이메일 형식을 확인해주세요.'); return; }
+    if (payload.referrer_phone && !/^0\d{8,10}$/.test(payload.referrer_phone.replace(/[\s()\-]/g, ''))) { fail('추천인 연락처 형식을 확인해주세요.'); return; }
+    if (btn) { btn.disabled = true; btn.textContent = '저장 중…'; }
+    try {
+      await apiRpc('ln_admin_update_teacher', { p_teacher_no: Number(id), p_payload: payload });
+      toastAdmin('선생님 정보를 저장했습니다.');
+      await loadTeachers(true);
+      openTeacher(id, { scroll: false, history: false });
+    } catch (err) {
+      if (errBox) { errBox.hidden = false; errBox.textContent = '저장하지 못했습니다. ' + (err.message || ''); }
+      toastAdmin('저장하지 못했습니다. ' + (err.message || ''));
+      if (btn) { btn.disabled = false; btn.textContent = '저장'; }
+    }
+  }
+
+  function toggleEditDay(btn) {
+    const d = btn.dataset.day;
+    const hidden = document.getElementById('adm-te-days');
+    if (!hidden) return;
+    const cur = String(hidden.value || '').split(/\s*,\s*/).filter(Boolean);
+    const i = cur.indexOf(d);
+    if (i >= 0) cur.splice(i, 1); else cur.push(d);
+    hidden.value = cur.join(', ');
+    btn.classList.toggle('active', i < 0);
+  }
+
+  /* 추가 악기 칩 — 누를 때마다 고르기/풀기, 정해진 보기 순서대로 hidden 값에 적는다 */
+  function toggleEditExtra(btn) {
+    const name = btn.dataset.name;
+    const hidden = document.getElementById('adm-te-extras');
+    if (!hidden) return;
+    const cur = String(hidden.value || '').split(/\s*,\s*/).filter(Boolean);
+    const i = cur.indexOf(name);
+    if (i >= 0) cur.splice(i, 1); else cur.push(name);
+    const order = API.EXTRA_INSTRUMENTS || [];
+    cur.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+    hidden.value = cur.join(', ');
+    btn.classList.toggle('active', i < 0);
+  }
+
+  function teacherDetailHtml(r, prof) {
+    const phone = phoneOf(r, ['m_cell_1', 'm_cell_2', 'm_cell_3']);
+    const addr = [r.m_addr_1, r.m_addr_2].filter(Boolean).join(' ');
+    const area = [r.m_sido_1, r.m_sigungu_1].filter(Boolean).join(' ');
+    const inactive = isInactive(r);
+    /* 현행화 링크 본인확인 상태 (2026-12-09) — 잠금·출생연도 미입력 표시 */
+    let gateNote = '';
+    if (prof && prof.token) {
+      if (prof.has_birth_year === false) {
+        gateNote += '<p class="adm-pf-warn">⚠ 출생연도 미입력 선생님 — 본인확인은 <b>성함만</b> 합니다. (프로필에서 출생연도를 받으면 자동으로 2단계 확인으로 바뀝니다)</p>';
+      }
+      if (prof.gate_locked) {
+        gateNote += '<p class="adm-pf-lock">🔒 본인확인 잠김 — ' + esc(kstDateTime(prof.gate_locked_until)) + '까지 (오입력 ' + esc(String(prof.gate_fail_count || 0)) + '회)' +
+          (prof.gate_last_fail_at ? ' · 마지막 오입력 ' + esc(kstDateTime(prof.gate_last_fail_at)) : '') + '</p>';
+      } else if (prof.gate_fail_count) {
+        gateNote += '<p class="adm-dim">본인확인 오입력 ' + esc(String(prof.gate_fail_count)) + '회 (5회면 잠김)</p>';
+      }
+      if (prof.gate_locked || prof.gate_fail_count) {
+        gateNote += '<button class="btn btn-soft btn-sm" style="margin-top:6px" type="button" data-admin-action="teacher-profile-unlock" data-id="' + esc(r.m_user_no) + '">본인확인 잠금 해제</button>';
+      }
+    }
+    return '<div class="adm-detail card">' +
+      '<div class="adm-detail-head">' +
+        '<div><button class="adm-back-link" type="button" data-admin-action="detail-close" data-tab="teachers">← 선생님 목록</button>' +
+          '<span class="adm-detail-kicker">선생님 #' + esc(r.m_user_no) + (inactive ? ' · 비활성' : '') + '</span>' +
+          '<h2>' + esc(dash(r.m_name)) + ' 선생님' +
+            ' <span id="adm-t-vis-state">' + (inactive ? '<span class="adm-st adm-hold">비활성</span>' : '<span class="adm-st adm-done">공개 중</span>') + '</span></h2>' +
+          '<p>' + esc(teacherSubject(r)) + ' · ' + esc(area || '지역 미기재') + '</p>' +
+          (extraInstrumentsOf(r).length ? '<p class="adm-dim" style="margin:2px 0 0">추가 악기: <b>' + esc(extraInstrumentsOf(r).join(', ')) + '</b></p>' : '') + '</div>' +
+        '<button class="adm-close" type="button" data-admin-action="detail-close" data-tab="teachers" aria-label="상세 닫기">✕</button>' +
+      '</div>' +      '<div class="adm-manage-row">' +
+        '<div><b>선생님 관리</b><p>[정보 수정]으로 이름·연락처·전공·학력·지역·요일·소개·추천인·메모를 직접 고칠 수 있습니다. [숨김 처리]하면 공개 선생님 목록·매칭 추천 후보에서 바로 빠지고, [공개 전환]하면 다시 나옵니다. [삭제]는 되돌릴 수 없습니다.</p></div>' +
+        '<button class="btn btn-primary btn-sm" type="button" data-admin-action="teacher-edit" data-id="' + esc(r.m_user_no) + '">정보 수정</button>' +
+        '<button class="btn ' + (inactive ? 'btn-primary' : 'btn-ghost') + ' btn-sm" type="button" data-admin-action="teacher-hide" data-id="' + esc(r.m_user_no) + '" data-visible="' + (inactive ? 'true' : 'false') + '">' +
+          (inactive ? '공개 전환' : '숨김 처리') + '</button>' +
+        '<button class="btn btn-ghost btn-sm adm-danger" type="button" data-admin-action="teacher-delete-ask" data-id="' + esc(r.m_user_no) + '">삭제</button>' +
+      '</div>' +
+      '<div id="adm-teacher-delete-confirm"></div>' +
+      (inactive ? '<div class="adm-inactive-note"><b>비활성 선생님입니다.</b><p>공개 선생님 목록(#/teachers)과 매칭 추천 기본 대상에서 빠져 있습니다. 현행화 링크를 보내 [저장하고 계속 활동하기]를 받거나, 아래에서 상태를 ‘활성’으로 저장하면 다시 공개됩니다. 링크는 자동 발송되지 않습니다.</p></div>' : '') +
+      '<div class="adm-verify-row">' +
+        '<div><b>✓ 인증 선생님 배지</b><p>승인하면 공개 선생님 목록(#/teachers)과 추천 후보, 학부모 전달 요약에 ‘✓ 인증 선생님’ 배지가 표시됩니다.</p>' +
+        (r.m_verify_status === 'requested' ? '<p class="adm-dim">인증 신청: ' + esc(r.m_verify_method || '-') + ' · ' + esc(r.m_verify_note || '제출 내용 없음') + ' · ' + esc(dateOf(r.m_verify_at)) + '</p>' : '') +
+        '</div>' +
+        '<span id="adm-verify-state">' + (r.m_verified ? '<span class="adm-st adm-done">✓ 인증 선생님</span>' : '<span class="adm-st adm-wait">미인증</span>') + '</span>' +
+        '<button class="btn ' + (r.m_verified ? 'btn-ghost' : 'btn-primary') + ' btn-sm" type="button" data-admin-action="verify-toggle" data-id="' + esc(r.m_user_no) + '" data-next="' + (r.m_verified ? 'false' : 'true') + '">' +
+          (r.m_verified ? '인증 해제' : '✓ 인증 승인') + '</button>' +
+      '</div>' +
+      (verifyQueueRow(r)
+        ? '<div class="adm-docq-note">서류 사진이 올라온 <b>검토 대기</b> 선생님입니다. 아래 <b>전공 인증 서류 사진</b>을 확인한 뒤 [✓ 인증 승인]을 누르면 공개 목록·추천에 배지가 표시됩니다.</div>'
+        : '') +
+      '<div class="adm-manage-row">' +
+        '<div><b>프로필 현행화 링크</b><p>로그인 없이 본인이 지역·요일·소개를 직접 고칠 수 있는 링크입니다. <b>기본 안내형·12월 혜택형</b> 두 문구 중 골라 복사하거나 <b>[문자 보내기]</b>로 바로 보내세요. (자동 발송 없음)</p>' +
+        '<p class="adm-dim">2026-12-09부터 링크를 열면 <b>성함 + 출생연도</b> 본인확인을 먼저 합니다. 5회 오입력 시 30분 잠금.</p>' +
+        gateNote +
+        '</div>' +
+        '<select class="input adm-select" id="adm-t-status" aria-label="선생님 상태">' +
+          ['활성', '미확인', '휴식', '비활성', '탈퇴요청'].map((st) => '<option value="' + st + '"' + ((r.m_status || '활성') === st ? ' selected' : '') + '>' + st + '</option>').join('') +
+        '</select>' +
+        '<button class="btn btn-primary btn-sm" type="button" data-admin-action="teacher-status-set" data-id="' + esc(r.m_user_no) + '">상태 저장</button>' +
+        '<button class="btn ' + (r.m_verified ? 'btn-ghost' : 'btn-soft') + ' btn-sm" type="button" data-admin-action="teacher-verify-copy" data-id="' + esc(r.m_user_no) + '"' + (r.m_verified ? ' title="이미 인증된 선생님입니다"' : '') + '>인증 요청 카톡 복사</button>' +
+        (prof && prof.token
+          ? smsButton(prof.phone || phone, verifyRequestText(prof), '인증 요청 문자', 'btn-soft')
+          : '<button class="btn btn-soft btn-sm" type="button" data-admin-action="teacher-verify-sms" data-id="' + esc(r.m_user_no) + '">인증 요청 문자</button>') +
+      '</div>' +
+      '<div class="adm-pf-block">' +
+        '<b>현행화 문구 2종</b>' +
+        '<div class="adm-pf-line">' +
+          '<span class="adm-pf-label">기본 안내형</span>' +
+          '<button class="btn btn-soft btn-sm" type="button" data-admin-action="teacher-profile-copy" data-kind="basic" data-id="' + esc(r.m_user_no) + '">문구 복사</button>' +
+          (prof && prof.token
+            ? smsButton(prof.phone || phone, profileUpdateText(prof, 'basic'), '문자 보내기')
+            : '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="teacher-profile-sms" data-kind="basic" data-id="' + esc(r.m_user_no) + '">문자 보내기</button>') +
+        '</div>' +
+        '<div class="adm-pf-line">' +
+          '<span class="adm-pf-label">12월 개편·인증 혜택 강조형</span>' +
+          '<button class="btn btn-soft btn-sm" type="button" data-admin-action="teacher-profile-copy" data-kind="dec" data-id="' + esc(r.m_user_no) + '">문구 복사</button>' +
+          (prof && prof.token
+            ? smsButton(prof.phone || phone, profileUpdateText(prof, 'dec'), '문자 보내기')
+            : '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="teacher-profile-sms" data-kind="dec" data-id="' + esc(r.m_user_no) + '">문자 보내기</button>') +
+        '</div>' +
+      '</div>' +
+      '<dl class="adm-fields">' +
+        field('실명', esc(dash(r.m_name))) +
+        field('성별', esc(Number(r.m_sex) === 1 ? '남자' : Number(r.m_sex) === 2 ? '여자' : '-')) +
+        field('생년월일 (관리자 전용)', esc(birthOf(r).date || '-')) +
+        field('나이', birthOf(r).text ? esc(birthOf(r).text + ' · ' + kstToday().y + '-' + ('0' + kstToday().m).slice(-2) + '-' + ('0' + kstToday().d).slice(-2) + ' 기준') : '-') +
+        field('휴대폰', phoneLinks(phone)) +
+        field('카카오톡 ID', esc(dash(r.m_kakao_id))) +
+        field('이메일', r.m_email ? '<a href="mailto:' + esc(r.m_email) + '">' + esc(r.m_email) + '</a>' : '') +
+        field('거주지', esc(addr || '-') + (r.m_post_1 ? ' <span class="adm-dim">(' + esc(r.m_post_1) + ')</span>' : '')) +
+        field('레슨 가능 지역', esc(lessonAreaOf(r) || '-')) +
+        field('출신학교', esc((function () { const e = eduOf(r); return [e.type].concat(e.schools).filter(Boolean).join(' · ') || '-'; })())) +
+        field('과목', esc(teacherSubject(r))) +
+        field('희망 장소', esc(dash(r.m_hope_place))) +
+        field('학력 구분', esc((Number(r.m_teacher_type) === 5 && r.m_edu_etc) ? r.m_edu_etc : (API.label(API.TEACHER_TYPE, r.m_teacher_type) || '-'))) +
+        field('학년', esc(schoolGradeText(r) || '- (재학·휴학일 때만 기록)')) +
+        field('학년 기준연도', esc(r.m_grade_base_year ? r.m_grade_base_year + '년' : '-')) +
+        field('대학교', esc(cleanDash(r.m_school_2))) +
+        field('대학교 전공', esc(cleanDash(r.m_major_2 || r.m_major_1))) +
+        field('대학원', esc(cleanDash(r.m_school_3))) +
+        field('대학원 전공', esc(cleanDash(r.m_major_3))) +
+        field('경력', esc(dash(API.label(API.CAREER, r.m_career)))) +
+        field('선생님 구분', esc(dash(API.label(API.TEACHER_TYPE, r.m_teacher_type)))) +
+        field('레슨 대상', esc(dash(r.m_lesson_student))) +
+        field('레슨 방식', esc(dash(r.m_lesson_style))) +
+        field('활동 상태', esc(r.m_status || '활성')) +
+        field('공개 상태', isInactive(r) ? '<span class="adm-st adm-hold">비활성 (미공개)</span>' : '<span class="adm-st adm-done">활성 (공개)</span>') +
+        field('레슨 가능 요일', esc(dash(r.m_lesson_days))) +
+        field('최근 현행화', esc(profDay(r.m_profile_updated_at)) + (hasProfileUpdate(r) ? ' <span class="adm-dim">(한국 시간 기준)</span>' : '')) +
+        field('가입일', esc(dateOf(r.m_access_date))) +
+        field('최근 접속일', esc(dateOf(r.m_visit_date))) +
+      '</dl>' +
+      '<div class="adm-block"><h3>추천인 정보 <span class="adm-dim" style="font-weight:600">(관리자 전용 · 공개 안 됨)</span></h3>' +
+        (r.m_referrer_name
+          ? '<dl class="adm-fields" style="margin-top:0;padding-top:0;border-top:0">' +
+              field('추천인 성함', esc(r.m_referrer_name)) +
+              field('추천인 전공 악기', esc(dash(r.m_referrer_major))) +
+              field('추천인 연락처', phoneLinks(r.m_referrer_phone)) +
+            '</dl>' +
+            '<p class="adm-dim" style="margin:6px 0 0;font-size:12px">전공자 친구 추천 이벤트(첫 매칭 수수료 50% → 40%) 대상입니다. 추천받은 친구의 첫 수업 성사 여부를 확인해 주세요.</p>'
+          : '<p class="adm-dim" style="margin:0">추천인 없이 등록한 선생님입니다.</p>') +
+      '</div>' +
+      '<div class="adm-block"><h3>프로필 사진 <span class="adm-dim" style="font-weight:600">(관리자 전용 · 비공개)</span></h3>' +
+        '<p class="adm-dim" style="margin:0 0 8px;font-size:12px">학부모·외부에 공개되지 않습니다. 매칭 상담 시 확인용으로만 사용하세요.</p>' +
+        '<div id="adm-teacher-photo" data-path="' + esc(r.m_photo_path || '') + '">' +
+          (r.m_photo_path ? '<span class="adm-dim">사진을 불러오는 중…</span>' : '<span class="adm-dim">등록된 프로필 사진이 없습니다.</span>') +
+        '</div></div>' +
+      '<div class="adm-block"><h3>전공 인증 서류 사진 <span class="adm-dim" style="font-weight:600">(관리자 전용 · 비공개)</span></h3>' +
+        '<p class="adm-dim" style="margin:0 0 8px;font-size:12px">Step 2에서 올린 증명서·학생증 사진입니다. 공개 화면에는 절대 나오지 않고, 관리자만 서명 URL로 열람합니다.' +
+          (r.m_verify_status === 'requested' ? ' <b>신청 방법: ' + esc(verifyMethodLabel(r.m_verify_method)) + '</b>' : '') + '</p>' +
+        '<div id="adm-verify-photo" data-path="' + esc(r.m_verify_photo_path || '') + '">' +
+          (r.m_verify_photo_path ? '<span class="adm-dim">사진을 불러오는 중…</span>' : '<span class="adm-dim">제출된 서류 사진 파일이 없습니다.' + (r.m_verify_status === 'requested' ? ' (카카오톡·웹메일·영상 링크로 신청한 경우 파일 없음)' : '') + '</span>') +
+        '</div>' +
+        (r.m_verify_status === 'requested' ? '<p class="adm-dim" style="margin:8px 0 0;font-size:12px">제출 내용: ' + esc(r.m_verify_note || '없음') + ' · ' + esc(dateOf(r.m_verify_at)) + '</p>' : '') +
+      '</div>' +
+      '<div class="adm-block"><h3>구 홈페이지 학력·경력 서류 <span class="adm-dim" style="font-weight:600">(관리자 전용 · 비공개)</span></h3>' +
+        '<p class="adm-dim" style="margin:0 0 8px;font-size:12px">2026년 12월 기존 홈페이지 백업에서 옮겨 온 학력·경력 증빙서류입니다. 공개 화면에는 나오지 않고 관리자만 서명 URL(10분)로 열람합니다.</p>' +
+        '<div id="adm-legacy-school" data-path="' + esc(r.m_legacy_school_path || '') + '">' +
+          (r.m_legacy_school_path ? '<span class="adm-dim">서류를 불러오는 중…</span>' : '<span class="adm-dim">기존 홈페이지에서 넘어온 학력·경력 서류가 없습니다.</span>') +
+        '</div>' +
+        (r.m_legacy_school_path && r.m_verified !== true
+          ? '<div class="adm-legacy-approve"><span class="adm-dim">이 서류로 학력을 확인했다면 아래 [✓ 인증 승인] 한 번으로 인증 배지를 켤 수 있습니다.</span>' +
+            '<button class="btn btn-primary adm-approve btn-sm" type="button" data-admin-action="verify-approve" data-id="' + esc(r.m_user_no) + '" aria-label="' + esc(dash(r.m_name)) + ' 선생님 인증 승인">✓ 인증 승인</button></div>'
+          : '') +
+        '</div></div>' +
+      '<div class="adm-block"><h3>관리자 메모 <span class="adm-dim" style="font-weight:600">(외부 비공개)</span></h3><p class="adm-content">' +
+        (r.m_admin_memo ? esc(r.m_admin_memo) : '<span class="adm-dim">메모가 없습니다. [정보 수정]에서 남길 수 있습니다.</span>') +
+      '</p></div>' +
+      '<div class="adm-block"><h3>자기소개(원문)</h3><p class="adm-content">' + (r.m_etc ? esc(r.m_etc) : '<span class="adm-dim">작성된 자기소개가 없습니다.</span>') + '</p></div>' +
+      '<div class="adm-block"><h3>레슨 안내 문구</h3><p class="adm-content">' + (r.m_introduction ? esc(r.m_introduction) : '<span class="adm-dim">작성된 내용이 없습니다.</span>') + '</p></div>' +
+    '</div>';
+  }
+
+  async function openTeacher(id, opt) {
+    const box = document.getElementById('adm-teacher-detail');
+    if (!box) return;
+    markDetailOpen('teacher', id, opt);
+    state.teacher.open = Number(id);
+    setTeacherDetailMode(true);
+    box.innerHTML = '<div class="list-loading">선생님 상세를 불러오는 중…</div>' +
+      '<div class="adm-detail-loading-bar"><button class="btn btn-ghost btn-sm" type="button" data-admin-action="detail-close" data-tab="teachers">← 선생님 목록</button></div>';
+    try {
+      const got = await Promise.all([
+        apiGet('t_member', ['select=' + MEMBER_DETAIL_SELECT, 'm_user_no=eq.' + encodeURIComponent(id), 'limit=1']),
+        ensureProfileToken(id).catch(() => null),
+      ]);
+      const res = got[0];
+      const prof = got[1];
+      const row = res.rows[0];
+      if (!row) throw new Error('해당 선생님을 찾을 수 없습니다.');
+      box.innerHTML = teacherDetailHtml(row, prof);
+      loadTeacherPhoto(row.m_photo_path);
+      loadTeacherPhoto(row.m_verify_photo_path, 'adm-verify-photo', '인증 서류 사진 (관리자 전용)');
+      loadTeacherPhoto(row.m_legacy_school_path, 'adm-legacy-school', '구 홈페이지 학력·경력 서류 (관리자 전용)');
+      /* 목록의 [구서류] 배지로 열었으면 그 서류 블록까지 바로 내려 준다 */
+      if (opt && opt.focus === 'legacy') {
+        const doc = document.getElementById('adm-legacy-school');
+        const blk = doc && doc.closest ? doc.closest('.adm-block') : null;
+        if (blk) {
+          blk.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          blk.classList.add('adm-flash');
+          setTimeout(() => blk.classList.remove('adm-flash'), 1800);
+        } else {
+          box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+        return;
+      }
+      if (!opt || opt.scroll !== false) box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (err) {
+      box.innerHTML = '<div class="adm-empty">' + esc(err.message || '상세를 불러오지 못했습니다.') + '</div>' +
+        '<div class="adm-detail-loading-bar"><button class="btn btn-ghost btn-sm" type="button" data-admin-action="detail-close" data-tab="teachers">← 선생님 목록</button></div>';
+    }
+  }
+
+  /* ---------- 선생님 숨김(비공개)/공개 전환·삭제 ---------- */
+  async function toggleTeacherVisibility(id, next, btn) {
+    const visible = next === 'true';
+    if (btn) btn.disabled = true;
+    try {
+      const r = await apiRpc('ln_admin_teacher_visibility', { p_teacher_no: Number(id), p_visible: visible });
+      const yn = (r && r.lesson_yn != null) ? Number(r.lesson_yn) : (visible ? 1 : 0);
+      (state.teacher.all || []).forEach((x) => {
+        if (Number(x.m_user_no) === Number(id)) {
+          x.m_lesson_yn = yn;
+          if (r && r.status) x.m_status = r.status;
+        }
+      });
+      toastAdmin(visible
+        ? '공개로 전환했습니다. 공개 선생님 목록에 다시 나옵니다.'
+        : '숨김(비공개) 처리했습니다. 공개 목록·매칭 추천에서 빠집니다.');
+      paintCounts();
+      applyTeacherFilters();
+      await openTeacher(id, { scroll: false, history: false });
+    } catch (err) {
+      toastAdmin(err.message || '공개 상태를 저장하지 못했습니다.');
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function askDeleteTeacher(id) {
+    const box = document.getElementById('adm-teacher-delete-confirm');
+    if (!box) return;
+    box.innerHTML = '<div class="adm-confirm" role="alertdialog" aria-label="선생님 삭제 확인">' +
+      '<b>이 선생님을 영구 삭제할까요? 되돌릴 수 없습니다.</b>' +
+      '<p>선생님 계정과 현행화 토큰·변경 기록이 함께 삭제됩니다. 잠시 감추려면 [숨김 처리]를 사용하세요.</p>' +
+      '<div class="adm-confirm-actions">' +
+        '<button class="btn btn-primary btn-sm adm-danger" type="button" data-admin-action="teacher-delete-ok" data-id="' + esc(id) + '" data-purge="false">삭제 확정</button>' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="teacher-delete-cancel">취소</button>' +
+      '</div></div>';
+    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  async function deleteTeacher(id, purge, btn) {
+    if (btn) { btn.disabled = true; btn.textContent = '삭제 중…'; }
+    try {
+      const r = await apiRpc('ln_admin_delete_teacher', { p_teacher_no: Number(id), p_purge_history: purge === true });
+      if (r && r.ok) {
+        const box = document.getElementById('adm-teacher-detail');
+        if (box) box.innerHTML = '';
+        dropDetailHistory();
+        const s = state.teacher;
+        s.all = (s.all || []).filter((x) => Number(x.m_user_no) !== Number(id));
+        applyTeacherFilters();
+        paintCounts();
+        toastAdmin('선생님' + (r.name ? ' ‘' + r.name + '’' : '') + '을(를) 삭제했습니다.');
+        return;
+      }
+      if (r && r.needs_confirm) {
+        const box = document.getElementById('adm-teacher-delete-confirm');
+        if (box) {
+          const lines = [
+            ['매칭 후보·응답 이력', r.match_candidates],
+            ['현행화 토큰', r.tokens],
+            ['변경 기록', r.logs],
+          ].filter((x) => Number(x[1]) > 0);
+          const keep = [
+            ['레슨 신청 글', r.lesson_posts],
+            ['게시글', r.normal_posts],
+            ['댓글', r.comments],
+          ].filter((x) => Number(x[1]) > 0).map((x) => x[0] + ' ' + num(x[1]) + '건');
+          box.innerHTML = '<div class="adm-confirm" role="alertdialog" aria-label="선생님 이력 포함 삭제 확인">' +
+            '<b>매칭 이력이 있는 선생님입니다. 이력까지 함께 삭제할까요?</b>' +
+            '<ul class="adm-confirm-list">' + lines.map((x) => '<li>' + esc(x[0]) + ' ' + num(x[1]) + '건</li>').join('') + '</ul>' +
+            '<p>삭제 후에는 이력이 사라지고 되돌릴 수 없습니다.' +
+              (keep.length ? ' (' + esc(keep.join(' · ')) + '은(는) 회원 기록이라 그대로 남습니다)' : '') + '</p>' +
+            '<div class="adm-confirm-actions">' +
+              '<button class="btn btn-primary btn-sm adm-danger" type="button" data-admin-action="teacher-delete-ok" data-id="' + esc(id) + '" data-purge="true">이력까지 삭제</button>' +
+              '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="teacher-delete-cancel">취소</button>' +
+            '</div></div>';
+          box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+        if (btn) { btn.disabled = false; btn.textContent = '삭제 확정'; }
+        return;
+      }
+      throw new Error((r && (r.message || r.hint)) || '삭제하지 못했습니다.');
+    } catch (err) {
+      toastAdmin(err.message || '삭제하지 못했습니다.');
+      if (btn) { btn.disabled = false; btn.textContent = '삭제 확정'; }
+    }
+  }
+
+  async function toggleVerify(id, next, btn) {
+    const on = next === 'true';
+    if (btn) btn.disabled = true;
+    try {
+      await apiRpc('ln_admin_verify', { p_teacher_no: Number(id), p_approve: on });
+      const st = document.getElementById('adm-verify-state');
+      if (st) st.innerHTML = on ? '<span class="adm-st adm-done">✓ 인증 선생님</span>' : '<span class="adm-st adm-wait">미인증</span>';
+      if (btn) {
+        btn.dataset.next = on ? 'false' : 'true';
+        btn.textContent = on ? '인증 해제' : '✓ 인증 승인';
+        btn.className = 'btn ' + (on ? 'btn-ghost' : 'btn-primary') + ' btn-sm';
+      }
+      toastAdmin(on ? '✓ 인증 선생님 배지를 부여했습니다.' : '인증 배지를 해제했습니다.');
+      (state.teacher.all || []).forEach((x) => {
+        if (Number(x.m_user_no) === Number(id)) {
+          x.m_verified = on;
+          x.m_verify_status = on ? 'approved' : 'rejected';
+        }
+      });
+      loadTeachers();
+      paintCounts();
+    } catch (err) {
+      toastAdmin(err.message || '저장하지 못했습니다.');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  /* 목록·서류 검토 대기에서 [✓ 인증 승인] 원클릭 */
+  async function approveVerifyDoc(id, btn) {
+    if (btn) { btn.disabled = true; btn.textContent = '승인 중…'; }
+    try {
+      await apiRpc('ln_admin_verify', { p_teacher_no: Number(id), p_approve: true });
+      (state.teacher.all || []).forEach((x) => {
+        if (Number(x.m_user_no) === Number(id)) { x.m_verified = true; x.m_verify_status = 'approved'; }
+      });
+      toastAdmin('✓ 인증 승인 — 공개 목록·추천에 인증 배지가 표시됩니다.');
+      if (state.teacher.open === Number(id)) openTeacher(id, { scroll: false, history: false });
+      applyTeacherFilters();
+      paintCounts();
+    } catch (err) {
+      toastAdmin(err.message || '승인하지 못했습니다.');
+      if (btn) { btn.disabled = false; btn.textContent = '✓ 인증 승인'; }
+    }
+  }
+
+  /* 선생님 계정(공개·비활성)과 일반 회원을 구분 */
+  function memberKindOf(r) {
+    if (r.m_lesson_yn === 1) return '선생님';
+    if (r.m_subject_1 != null && String(r.m_subject_1).trim() !== '' && r.m_teacher_type != null) return '선생님(비활성)';
+    return '회원';
+  }
+
+  /* ---------- members ---------- */
+  async function loadMembers() {
+    const s = state.member;
+    const list = document.getElementById('adm-member-list');
+    if (!list) return;
+    list.innerHTML = '<div class="list-loading">불러오는 중…</div>';
+    try {
+      const params = memberParams();
+      params.push('limit=' + PAGE, 'offset=' + ((s.page - 1) * PAGE));
+      const res = await apiGet('t_member', params);
+      s.rows = res.rows; s.total = res.total;
+      paintMembers();
+    } catch (err) {
+      list.innerHTML = '<div class="adm-empty">' + esc(err.message || '목록을 불러오지 못했습니다.') + '</div>';
+    }
+  }
+
+  function paintMembers() {
+    const s = state.member;
+    const list = document.getElementById('adm-member-list');
+    if (!list) return;
+    const totalEl = document.getElementById('adm-member-total');
+    if (totalEl) totalEl.textContent = num(s.total);
+    if (!s.rows.length) {
+      list.innerHTML = '<div class="adm-empty">조건에 맞는 회원이 없습니다.</div>';
+    } else {
+      list.innerHTML = '<div class="adm-row adm-row-5 adm-row-head">' +
+          '<span>이름</span><span>연락처</span><span>이메일</span><span>가입일 · 최근 접속</span><span>구분</span>' +
+        '</div>' + s.rows.map((r) => {
+        const phone = phoneOf(r, ['m_cell_1', 'm_cell_2', 'm_cell_3']);
+        return '<button class="adm-row adm-row-5" type="button" data-admin-action="member-open" data-id="' + r.m_user_no + '">' +
+          '<span class="adm-name">' + esc(dash(r.m_name)) + '</span>' +
+          '<span class="adm-mono">' + esc(dash(phone)) + '</span>' +
+          '<span class="adm-mail">' + esc(dash(r.m_email)) + '</span>' +
+          cell2(dateOf(r.m_access_date), '최근 ' + dateOf(r.m_visit_date), '가입일 ' + dateOf(r.m_access_date) + ' · 최근 접속일 ' + dateOf(r.m_visit_date)) +
+          '<span>' + (function () {
+            const k = memberKindOf(r);
+            const cls = k === '선생님' ? 'adm-ing' : k === '선생님(비활성)' ? 'adm-hold' : 'adm-mute';
+            return '<span class="adm-st ' + cls + '">' + esc(k) + '</span>';
+          })() + '</span>' +
+        '</button>';
+      }).join('');
+    }
+    paintPager('member', s, () => loadMembers());
+  }
+
+  async function openMember(id, opt) {
+    const box = document.getElementById('adm-member-detail');
+    if (!box) return;
+    markDetailOpen('member', id, opt);
+    box.innerHTML = '<div class="list-loading">회원 정보를 불러오는 중…</div>';
+    try {
+      const res = await apiGet('t_member', ['select=' + MEMBER_DETAIL_SELECT, 'm_user_no=eq.' + encodeURIComponent(id), 'limit=1']);
+      const r = res.rows[0];
+      if (!r) throw new Error('해당 회원을 찾을 수 없습니다.');
+      const phone = phoneOf(r, ['m_cell_1', 'm_cell_2', 'm_cell_3']);
+      const addr = [r.m_addr_1, r.m_addr_2].filter(Boolean).join(' ');
+      box.innerHTML = '<div class="adm-detail card">' +
+        '<div class="adm-detail-head">' +
+          '<div><span class="adm-detail-kicker">회원 #' + esc(r.m_user_no) + '</span>' +
+            '<h2>' + esc(dash(r.m_name)) + '</h2>' +
+            '<p>' + esc(memberKindOf(r)) + ' · 가입 ' + esc(dateOf(r.m_access_date)) + '</p></div>' +
+          '<button class="adm-close" type="button" data-admin-action="detail-close" data-tab="members" aria-label="상세 닫기">✕</button>' +
+        '</div>' +
+        '<dl class="adm-fields">' +
+          field('이름', esc(dash(r.m_name))) +
+          field('아이디', esc(dash(r.m_user_id))) +
+          field('휴대폰', phoneLinks(phone)) +
+          field('카카오톡 ID', esc(dash(r.m_kakao_id))) +
+          field('이메일', r.m_email ? '<a href="mailto:' + esc(r.m_email) + '">' + esc(r.m_email) + '</a>' : '') +
+          field('주소', esc(addr || '-')) +
+          field('활동 상태', esc(r.m_status || '활성') + (isInactive(r) ? ' <span class="adm-st adm-hold">비활성</span>' : '')) +
+          field('과목', esc(teacherSubject(r))) +
+          field('생년월일 (관리자 전용)', esc(birthOf(r).date || '-')) +
+          field('나이', birthOf(r).text ? esc(birthOf(r).text) : '-') +
+          field('가입일', esc(dateOf(r.m_access_date))) +
+          field('최근 접속일', esc(dateOf(r.m_visit_date))) +
+        '</dl>' +
+      '</div>';
+      box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (err) {
+      box.innerHTML = '<div class="adm-empty">' + esc(err.message || '회원 정보를 불러오지 못했습니다.') + '</div>';
+    }
+  }
+
+  /* ---------- pager ---------- */
+  function paintPager(kind, s, reload) {
+    const el = document.getElementById('adm-' + kind + '-pager');
+    if (!el) return;
+    const pages = Math.max(1, Math.ceil(s.total / PAGE));
+    if (pages <= 1) { el.innerHTML = ''; return; }
+    const cur = s.page;
+    let start = Math.max(1, cur - 2);
+    const end = Math.min(pages, start + 4);
+    start = Math.max(1, end - 4);
+    let html = '<button class="adm-page" type="button" data-admin-action="page" data-kind="' + kind + '" data-page="' + (cur - 1) + '"' + (cur <= 1 ? ' disabled' : '') + '>이전</button>';
+    for (let i = start; i <= end; i++) {
+      html += '<button class="adm-page' + (i === cur ? ' on' : '') + '" type="button" data-admin-action="page" data-kind="' + kind + '" data-page="' + i + '"' + (i === cur ? ' aria-current="page"' : '') + '>' + i + '</button>';
+    }
+    html += '<button class="adm-page" type="button" data-admin-action="page" data-kind="' + kind + '" data-page="' + (cur + 1) + '"' + (cur >= pages ? ' disabled' : '') + '>다음</button>';
+    html += '<span class="adm-page-info">' + cur + ' / ' + pages + '</span>';
+    el.innerHTML = html;
+    el.dataset.reload = '';
+  }
+
+  /* =========================================================
+     2026-12-13 (v=20261213a) · 공지사항 관리
+     제이(@jei338) 님 피클 요청 — #/admin 에서 공지를 직접 쓰고·고치고·지운다.
+     · 표 public.ln_notices (RLS: anon 은 공개된 공지만 읽기, 쓰기는 is_lessonnara_admin 만)
+     · 목록은 비공개 공지까지 보이고, [공개/비공개] 배지를 눌러 바로 전환한다.
+     ========================================================= */
+  const NOTICE_CATS = ['레슨안내', '고객지원', '사용안내', '이벤트'];
+
+  function noticeStateObj() {
+    if (!state.notice) state.notice = { rows: null, error: '', draft: null, open: null };
+    return state.notice;
+  }
+  function kstTodayIso() {
+    const t = kstToday();
+    return t.y + '-' + ('0' + t.m).slice(-2) + '-' + ('0' + t.d).slice(-2);
+  }
+
+  function noticesPanel() {
+    return '<div class="adm-notice-top">' +
+        '<button class="btn btn-primary btn-sm" type="button" data-admin-action="notice-new">＋ 새 공지 작성</button>' +
+        '<span class="adm-dim">작성·수정·삭제한 내용은 공개 화면 <a href="#/notices" target="_blank" rel="noopener">#/notices</a> 에 바로 반영됩니다.</span>' +
+      '</div>' +
+      '<div id="adm-notice-form"></div>' +
+      '<div id="adm-notice-detail"></div>' +
+      '<div class="adm-list" id="adm-notice-list"><div class="list-loading">불러오는 중…</div></div>' +
+      '<p class="adm-hint-line">새 공지는 맨 위에 새 번호로 올라갑니다(기존 번호 3171 … 42 는 그대로). 조회수는 공개 화면에서 공지를 열 때마다 자동으로 올라갑니다.</p>';
+  }
+
+  async function loadAdminNotices() {
+    const list = document.getElementById('adm-notice-list');
+    if (!list) return;
+    const s = noticeStateObj();
+    if (!s.rows) list.innerHTML = '<div class="list-loading">불러오는 중…</div>';
+    try {
+      const rows = await noticeWrite(API.noticeAdminList, []);
+      s.rows = rows || [];
+      s.error = '';
+    } catch (err) {
+      s.error = err.message || '목록을 불러오지 못했습니다.';
+    }
+    paintAdminNotices();
+    /* 열어 둔 상세가 있으면 고친 내용·상태를 그 자리에서 다시 그린다 */
+    paintNoticeDetail();
+  }
+
+  function noticePreview(n) {
+    const line = (n.body && n.body.length) ? n.body[0] : '';
+    return line.length > 46 ? line.slice(0, 46) + '…' : line;
+  }
+
+  /* 2026-12-13 (v=20261213b) 제이(@jei338) 님 피클 요청 — 공지 본문의 글자 주소를 링크로.
+     app.js와 같은 규칙: 원문을 URL 토큰과 나머지로 나눠 각각 esc() 한 뒤 http(s):// 토큰만 <a> 로 감싼다. */
+  const NOTICE_URL_RE = new RegExp("https?://[A-Za-z0-9_.~:/?#\\[\\]@!$&'()*+,;=%\\-]+", 'gi');
+  const NOTICE_URL_TAIL = /[.,;:!?'"\u201d\u2019\u00bb\u2026]+$/;
+
+  function trimNoticeUrl(u) {
+    let s = u;
+    for (;;) {
+      const tail = s.match(NOTICE_URL_TAIL);
+      if (tail) { s = s.slice(0, -tail[0].length); continue; }
+      const close = s.match(/[)\]}]$/);
+      if (!close) break;
+      const ch = close[0];
+      const open = ch === ')' ? '(' : ch === ']' ? '[' : '{';
+      if (s.split(ch).length - 1 > s.split(open).length - 1) { s = s.slice(0, -1); continue; }
+      break;
+    }
+    return s;
+  }
+
+  function linkifyNoticeText(text) {
+    const raw = String(text == null ? '' : text);
+    let out = '';
+    let last = 0;
+    let m;
+    NOTICE_URL_RE.lastIndex = 0;
+    while ((m = NOTICE_URL_RE.exec(raw)) !== null) {
+      const url = trimNoticeUrl(m[0]);
+      if (url.slice(url.indexOf('://') + 3).replace(/[^A-Za-z0-9]/g, '') === '') continue;
+      out += esc(raw.slice(last, m.index)) +
+        '<a class="notice-link" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(url) + '</a>';
+      last = m.index + url.length;
+    }
+    return out + esc(raw.slice(last));
+  }
+
+  /* 제목을 누르면 열리는 상세 보기 — 목록에 이미 불러온 행으로만 그린다(추가 DB 요청 없음).
+     상세 안에서 수정·공개/비공개 전환·삭제·닫기가 모두 동작하고, 저장 뒤에는 목록과 함께 다시 그려진다. */
+  function noticeReadHtml(n) {
+    const body = (n.body || []).filter((p) => String(p).trim() !== '');
+    if (!body.length) return '<p class="adm-dim">본문이 비어 있습니다.</p>';
+    return body.map((p) => '<p>' + linkifyNoticeText(p) + '</p>').join('');
+  }
+
+  function noticeDetailPanelHtml(n) {
+    return '<div class="adm-detail card adm-notice-detail" id="adm-notice-detail-box">' +
+      '<div class="adm-detail-head"><div>' +
+        '<span class="adm-detail-kicker">NOTICE #' + esc(n.id) + '</span>' +
+        '<h2>' + esc(n.title) + '</h2>' +
+        '<p>' + esc(n.date) + ' · 조회 ' + num(n.hits) + '</p>' +
+      '</div>' +
+      '<button class="adm-close" type="button" data-admin-action="notice-close" aria-label="공지 상세 닫기">✕</button></div>' +
+      '<div class="adm-notice-meta">' +
+        '<span class="adm-st ' + (n.published ? 'adm-done' : 'adm-mute') + '">' + (n.published ? '공개' : '비공개') + '</span>' +
+        '<span class="adm-st ' + (n.cat === '고객지원' ? 'adm-web' : 'adm-ing') + '">' + esc(n.cat || '-') + '</span>' +
+        '<span class="adm-dim">' + esc(n.date) + ' · 조회 ' + num(n.hits) + (n.published ? ' · 공개 화면에 보임' : ' · 공개 화면에서 숨김') + '</span>' +
+      '</div>' +
+      '<div class="adm-notice-read">' + noticeReadHtml(n) + '</div>' +
+      '<div class="adm-notice-actions">' +
+        '<button class="btn btn-primary btn-sm" type="button" data-admin-action="notice-edit" data-id="' + esc(n.id) + '">수정</button>' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="notice-publish" data-id="' + esc(n.id) + '" data-on="' + (n.published ? '1' : '0') + '">' + (n.published ? '비공개로 전환' : '공개로 전환') + '</button>' +
+        '<button class="btn btn-ghost btn-sm adm-danger" type="button" data-admin-action="notice-delete" data-id="' + esc(n.id) + '">삭제</button>' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="notice-close">닫기</button>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function paintNoticeDetail() {
+    const box = document.getElementById('adm-notice-detail');
+    if (!box) return;
+    const s = noticeStateObj();
+    if (s.open == null || s.error) { box.innerHTML = ''; return; }
+    const n = (s.rows || []).find((x) => Number(x.id) === Number(s.open));
+    if (!n) { s.open = null; box.innerHTML = ''; return; }
+    box.innerHTML = noticeDetailPanelHtml(n);
+    markNoticeRowOpen();
+  }
+
+  function markNoticeRowOpen() {
+    const id = (state.notice && state.notice.open != null) ? String(state.notice.open) : '';
+    document.querySelectorAll('#adm-notice-list .adm-row-notice[data-id]').forEach((row) => {
+      row.classList.toggle('is-open', !!id && row.dataset.id === id);
+    });
+  }
+
+  function openAdminNotice(id, opt) {
+    const s = noticeStateObj();
+    const n = (s.rows || []).find((x) => Number(x.id) === Number(id));
+    if (!n) { toastAdmin('공지를 찾지 못했습니다. 목록을 다시 불러와 주세요.'); return; }
+    s.open = Number(id);
+    markDetailOpen('notice', id, opt);
+    paintNoticeDetail();
+    const box = document.getElementById('adm-notice-detail-box');
+    if (box && (!opt || opt.scroll !== false)) box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function closeAdminNotice() {
+    const s = noticeStateObj();
+    s.open = null;
+    const box = document.getElementById('adm-notice-detail');
+    if (box) box.innerHTML = '';
+    markNoticeRowOpen();
+  }
+
+  function noticeAdminRow(n) {
+    return '<div class="adm-row adm-row-notice' + (n.published ? '' : ' is-hidden') + '" data-id="' + esc(n.id) + '">' +
+        '<span class="adm-mono">#' + esc(n.id) + '</span>' +
+        '<span><span class="adm-st ' + (n.cat === '고객지원' ? 'adm-web' : 'adm-ing') + '">' + esc(n.cat || '-') + '</span></span>' +
+        '<span class="adm-cell2"><button class="adm-notice-titlebtn" type="button" data-admin-action="notice-view" data-id="' + esc(n.id) + '" aria-label="' + esc(n.title) + ' 본문 열기"><b>' + esc(n.title) + '</b><span>' + esc(noticePreview(n)) + '</span></button></span>' +
+        '<span class="adm-date">' + esc(n.date) + '</span>' +
+        '<span class="adm-mono">' + num(n.hits) + '</span>' +
+        '<span><button class="adm-st ' + (n.published ? 'adm-done' : 'adm-mute') + ' adm-notice-pub" type="button"' +
+          ' data-admin-action="notice-publish" data-id="' + esc(n.id) + '" data-on="' + (n.published ? '1' : '0') + '"' +
+          ' title="눌러서 공개/비공개를 바꿉니다">' + (n.published ? '공개' : '비공개') + '</button></span>' +
+        '<span class="adm-actcell adm-notice-acts">' +
+          '<button class="adm-actbtn" type="button" data-admin-action="notice-edit" data-id="' + esc(n.id) + '">수정</button>' +
+          '<button class="adm-actbtn" type="button" data-admin-action="notice-delete" data-id="' + esc(n.id) + '">삭제</button>' +
+        '</span>' +
+      '</div>';
+  }
+
+  function paintAdminNotices() {
+    const list = document.getElementById('adm-notice-list');
+    if (!list) return;
+    const s = noticeStateObj();
+    if (s.error) {
+      list.innerHTML = '<div class="adm-empty">' + esc(s.error) +
+        '<div style="margin-top:12px"><button class="btn btn-ghost btn-sm" type="button" data-admin-action="notice-reload">다시 시도</button></div></div>';
+      return;
+    }
+    const rows = s.rows || [];
+    if (!rows.length) {
+      list.innerHTML = '<div class="adm-empty">등록된 공지사항이 없습니다. [＋ 새 공지 작성]으로 첫 공지를 써 보세요.</div>';
+      return;
+    }
+    list.innerHTML = '<div class="adm-row adm-row-head adm-row-notice">' +
+        '<span>번호</span><span>분류</span><span>제목</span><span>날짜</span><span>조회</span><span>상태</span><span class="adm-rowselcell-head">관리</span>' +
+      '</div>' + rows.map(noticeAdminRow).join('');
+    markNoticeRowOpen();
+  }
+
+  function noticeFormHtml(d) {
+    const isNew = !d.id;
+    const cats = (d.cat && NOTICE_CATS.indexOf(d.cat) < 0) ? NOTICE_CATS.concat([d.cat]) : NOTICE_CATS;
+    return '<div class="adm-detail card adm-notice-form" id="adm-notice-form-box">' +
+      '<div class="adm-detail-head"><div>' +
+        '<span class="adm-detail-kicker">' + (isNew ? 'NEW NOTICE' : 'NOTICE #' + esc(d.id)) + '</span>' +
+        '<h2>' + (isNew ? '새 공지 작성' : '공지 수정') + '</h2>' +
+        '<p>' + (isNew ? '저장하면 공개 화면 맨 위에 새 번호로 올라갑니다.' : '고친 내용은 저장하는 즉시 공개 화면에 반영됩니다.') + '</p>' +
+      '</div>' +
+      '<button class="adm-close" type="button" data-admin-action="notice-cancel" aria-label="닫기">✕</button></div>' +
+      '<div class="adm-notice-fields">' +
+        '<label class="adm-notice-field"><span>분류</span><select class="input" id="adm-notice-cat">' +
+          cats.map((c) => '<option value="' + esc(c) + '"' + (c === d.cat ? ' selected' : '') + '>' + esc(c) + '</option>').join('') +
+        '</select></label>' +
+        '<label class="adm-notice-field"><span>날짜</span><input class="input" id="adm-notice-date" type="date" value="' + esc(d.date || '') + '" /></label>' +
+        '<label class="adm-notice-field full"><span>제목</span><input class="input" id="adm-notice-title" type="text" maxlength="120" value="' + esc(d.title) + '" placeholder="예) 12월 레슨 안내" /></label>' +
+        '<label class="adm-notice-field full"><span>본문</span><textarea class="input adm-notice-body" id="adm-notice-body" rows="12" placeholder="문단은 줄바꿈(Enter)으로 나눕니다.">' + esc(d.body) + '</textarea></label>' +
+        '<label class="adm-notice-check"><input type="checkbox" id="adm-notice-pub"' + (d.published ? ' checked' : '') + ' /> <span>공개 (체크를 풀면 공개 목록에서 숨깁니다)</span></label>' +
+      '</div>' +
+      '<div class="adm-notice-actions">' +
+        '<button class="btn btn-primary" type="button" data-admin-action="notice-save">' + (isNew ? '공지 등록' : '저장') + '</button>' +
+        '<button class="btn btn-ghost" type="button" data-admin-action="notice-cancel">취소</button>' +
+        (isNew ? '' : '<button class="btn btn-ghost adm-danger" type="button" data-admin-action="notice-delete" data-id="' + esc(d.id) + '">삭제</button>') +
+      '</div>' +
+    '</div>';
+  }
+
+  function openNoticeForm(id) {
+    const s = noticeStateObj();
+    const box = document.getElementById('adm-notice-form');
+    if (!box) return;
+    if (id == null) {
+      s.draft = { id: null, cat: '레슨안내', title: '', date: kstTodayIso(), body: '', published: true };
+    } else {
+      const n = (s.rows || []).find((x) => Number(x.id) === Number(id));
+      if (!n) { toastAdmin('공지를 찾지 못했습니다. 목록을 다시 불러와 주세요.'); return; }
+      s.draft = { id: n.id, cat: n.cat, title: n.title, date: n.date, body: (n.body || []).join('\n'), published: n.published };
+    }
+    box.innerHTML = noticeFormHtml(s.draft);
+    box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const t = document.getElementById('adm-notice-title');
+    if (t) setTimeout(() => { try { t.focus({ preventScroll: true }); } catch (e) { /* noop */ } }, 140);
+  }
+
+  function closeNoticeForm() {
+    const s = noticeStateObj();
+    s.draft = null;
+    const box = document.getElementById('adm-notice-form');
+    if (box) box.innerHTML = '';
+  }
+
+  async function saveNotice(btn) {
+    const s = noticeStateObj();
+    const d = s.draft;
+    if (!d) return;
+    const val = (id) => { const el = document.getElementById(id); return el ? el.value : ''; };
+    const cat = val('adm-notice-cat') || d.cat;
+    const date = val('adm-notice-date');
+    const title = (val('adm-notice-title') || '').trim();
+    const body = val('adm-notice-body') || '';
+    const pubEl = document.getElementById('adm-notice-pub');
+    const published = pubEl ? !!pubEl.checked : true;
+    if (!title) { toastAdmin('제목을 입력해 주세요.'); return; }
+    if (!body.trim()) { toastAdmin('본문을 입력해 주세요.'); return; }
+    if (!date) { toastAdmin('날짜를 골라 주세요.'); return; }
+    const isNew = !d.id;
+    const payload = { cat: cat, title: title, date: date, body: body.trim(), published: published };
+    if (btn) { btn.disabled = true; btn.textContent = '저장 중…'; }
+    try {
+      const saved = isNew
+        ? await noticeWrite(API.noticeCreate, [payload])
+        : await noticeWrite(API.noticeUpdate, [d.id, payload]);
+      const one = Array.isArray(saved) ? saved[0] : saved;
+      closeNoticeForm();
+      await loadAdminNotices();
+      toastAdmin(isNew
+        ? '공지를 등록했습니다.' + (one && one.id ? ' (#' + one.id + ')' : '')
+        : '공지를 저장했습니다. 공개 화면에 바로 반영됩니다.');
+    } catch (err) {
+      toastAdmin(err.message || '저장하지 못했습니다.');
+      if (btn) { btn.disabled = false; btn.textContent = isNew ? '공지 등록' : '저장'; }
+    }
+  }
+
+  async function deleteNotice(id, btn) {
+    const n = (noticeStateObj().rows || []).find((x) => Number(x.id) === Number(id));
+    const label = n ? '‘' + n.title + '’' : '#' + id;
+    if (!window.confirm('공지 ' + label + '을(를) 삭제할까요?\n삭제하면 되돌릴 수 없습니다. 잠시 감추려면 상태를 [비공개]로 바꿔 주세요.')) return;
+    if (btn) { btn.disabled = true; btn.textContent = '삭제 중…'; }
+    try {
+      await noticeWrite(API.noticeDelete, [id]);
+      const s = noticeStateObj();
+      if (s.draft && Number(s.draft.id) === Number(id)) closeNoticeForm();
+      await loadAdminNotices();
+      toastAdmin('공지를 삭제했습니다.');
+    } catch (err) {
+      toastAdmin(err.message || '삭제하지 못했습니다.');
+      if (btn) { btn.disabled = false; btn.textContent = '삭제'; }
+    }
+  }
+
+  async function toggleNoticePublish(id, on, btn) {
+    if (btn) btn.disabled = true;
+    try {
+      await noticeWrite(API.noticeSetPublished, [id, on]);
+      await loadAdminNotices();
+      toastAdmin(on ? '공개로 바꿨습니다. 공개 화면에 보입니다.' : '비공개로 바꿨습니다. 공개 화면에서 사라집니다.');
+    } catch (err) {
+      toastAdmin(err.message || '상태를 저장하지 못했습니다.');
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  /* ---------- password ---------- */
+  function pwdHtml() {
+    return '<div class="adm-detail card adm-pwd-card">' +
+      '<div class="adm-detail-head"><div><h2>비밀번호 변경</h2><p>관리자 계정의 비밀번호를 새로 정합니다. 변경 후에는 새 비밀번호로 로그인하세요.</p></div>' +
+      '<button class="adm-close" type="button" data-admin-action="pwd-close" aria-label="닫기">✕</button></div>' +
+      '<div class="adm-pwd-form">' +
+        '<label class="adm-label" for="adm-pw1">새 비밀번호</label>' +
+        '<input class="input" id="adm-pw1" type="password" autocomplete="new-password" placeholder="8자 이상" />' +
+        '<label class="adm-label" for="adm-pw2">새 비밀번호 확인</label>' +
+        '<input class="input" id="adm-pw2" type="password" autocomplete="new-password" placeholder="한 번 더 입력" />' +
+        '<button class="btn btn-primary btn-sm" type="button" data-admin-action="pwd-save">비밀번호 변경</button>' +
+      '</div>' +
+      '<p class="adm-hint-line">비밀번호를 잊었을 때는 관리자 메일(lesson_nara@naver.com)로 재설정을 요청해 주세요.</p>' +
+    '</div>';
+  }
+
+  /* ---------- toast ---------- */
+  let toastTimer = null;
+  let toastRemoveTimer = null;
+  function toastAdmin(msg) {
+    const root = document.getElementById('toast-root');
+    if (!root) return;
+    let el = root.querySelector('.toast.adm-toast');
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'toast adm-toast';
+      root.appendChild(el);
+    }
+    el.textContent = msg;
+    requestAnimationFrame(() => el.classList.add('show'));
+    /* 연속으로 띄울 때 앞 토스트의 제거 예약이 새 토스트를 지우지 않게 취소한다 */
+    clearTimeout(toastTimer);
+    clearTimeout(toastRemoveTimer);
+    toastTimer = setTimeout(() => {
+      el.classList.remove('show');
+      toastRemoveTimer = setTimeout(() => {
+        if (el.parentNode && !el.classList.contains('show')) el.remove();
+      }, 240);
+    }, 2600);
+  }
+
+  /* =========================================================
+     2026-12-05 · 매칭 후보 추천 / 응답 링크 / 설정
+     2026-12-06 · 방문상담 예치금 폐지(매칭 확정 = 연락처 연결) / 문구별 [문자 보내기]
+     - 링크는 여기서 만들고 '복사'만 합니다. 자동 발송은 하지 않습니다.
+     ========================================================= */
+  let matchState = { lesson: null, st: null, rec: null };
+  let settingsState = null;
+
+  function baseUrl() { return location.href.split('#')[0].split('?')[0]; }
+  function linkFor(kind, token) { return baseUrl() + '#/' + kind + '?token=' + token; }
+
+  function fallbackCopy(text, done) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+      done();
+    } catch (e) { toastAdmin('복사가 차단되었습니다. 관리자 화면 주소를 직접 복사해 주세요.'); }
+  }
+  function copyText(text, okMsg) {
+    const done = () => toastAdmin(okMsg || '복사했습니다. 카카오톡에 붙여넣어 보내 주세요.');
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
+    } else fallbackCopy(text, done);
+  }
+
+  /* ---------- 문자 보내기(sms:) 링크 ----------
+     제이 님이 iPhone 을 쓰므로 iOS·안드로이드 공통 형식 `sms:{숫자만}?&body={본문}` 을 쓴는다.
+     수신자 번호가 비어 있으면 링크를 만들지 않고 토스트로 안내한다. */
+  function smsDigits(phone) { return String(phone == null ? '' : phone).replace(/[^0-9]/g, ''); }
+  function smsHref(phone, body) {
+    const d = smsDigits(phone);
+    if (!d) return '';
+    return 'sms:' + d + '?&body=' + encodeURIComponent(String(body || ''));
+  }
+  function smsButton(phone, body, label, cls) {
+    const href = smsHref(phone, body);
+    const klass = 'btn ' + (cls || 'btn-ghost') + ' btn-sm adm-sms';
+    if (!href) {
+      return '<button class="' + klass + '" type="button" disabled title="수신자 전화번호가 없습니다">' + (label || '문자 보내기') + '</button>';
+    }
+    return '<a class="' + klass + '" href="' + esc(href) + '">' + (label || '문자 보내기') + '</a>';
+  }
+  /* 토큰처럼 먼저 읽어와야 본문이 완성되는 문구용 — 클릭 핸들러에서 호출한다 */
+  function openSms(phone, body, label) {
+    const href = smsHref(phone, body);
+    if (!href) {
+      toastAdmin((label || '수신자') + ' 전화번호가 없어 문자를 열 수 없습니다. 선생님 상세의 휴대폰 번호를 확인해 주세요.');
+      return false;
+    }
+    window.location.href = href;
+    return true;
+  }
+
+  function subjText(s, k) { return API.instrumentLabel(s, k) || API.subjectLabel(s) || '과목 미기재'; }
+  function gradeText(code) { return API.label(API.SCHOLARSHIP, code) || ''; }
+  function cntText(n) { return API.label(API.LESSON_CNT, n) || ''; }
+  function minText(n) { return API.label(API.LESSON_MIN, n) || ''; }
+  function stageChip(stage) {
+    const st = stage || '신규문의';
+    return '<span class="adm-st adm-' + (STATUS_CLASS[st] || 'wait') + '">' + esc(stageText(st)) + '</span>';
+  }
+  /* 2026-12-06: 방문상담 예치금 폐지 — depositChip() 대신 매칭 확정 표시만 남긴다.
+     DB의 deposit_status '입금확인'은 기존 데이터 호환을 위해 ‘매칭 확정·연락처 공개’ 표시로 계속 쓴다. */
+  function matchedChip(v) {
+    return v === '입금확인' ? '<span class="adm-st adm-done">매칭 확정 · 연락처 공개</span>' : '';
+  }
+  function responseChip(v) {
+    if (!v) return '<span class="adm-st adm-wait">응답 대기</span>';
+    if (v === '가능') return '<span class="adm-st adm-done">수업 가능</span>';
+    return '<span class="adm-st adm-hold">' + esc(v === '휴식' ? '레슨 휴식' : '이번엔 어려움') + '</span>';
+  }
+
+  /* 매칭 확정 후 1단계(진행 가능/어려움) 응답 */
+  function proceedChip(v) {
+    if (v === '가능') return '<span class="adm-st adm-done">진행 가능(1단계)</span>';
+    if (v === '어려움') return '<span class="adm-st adm-hold">진행 어려움(1단계)</span>';
+    return '';
+  }
+
+  function lessonLine(st) {
+    const l = st.lesson || {};
+    return [subjText(l.subject_1, l.kind_1), [l.sido, l.sigungu].filter(Boolean).join(' '), gradeText(l.scholarship)].filter(Boolean).join(' · ');
+  }
+
+  function kakaoMatchText(c, st) {
+    const l = st.lesson || {};
+    const lines = [];
+    /* 선생님 본인에게 가는 문구이므로 실명을 그대로 씁니다(마스킹 금지). */
+    lines.push('[레슨나라] ' + (c.name || c.masked) + ' 선생님, 새 레슨 매칭 안내드립니다.');
+    lines.push('- 레슨번호: #' + (l.no || '-'));
+    lines.push('- 지역: ' + ([l.sido, l.sigungu].filter(Boolean).join(' ') || '협의'));
+    lines.push('- 과목: ' + subjText(l.subject_1, l.kind_1));
+    if (l.scholarship) lines.push('- 학년: ' + gradeText(l.scholarship));
+    if (l.hope_day) lines.push('- 희망 요일: ' + l.hope_day);
+    if (l.lesson_cnt || l.lesson_min) lines.push('- 횟수·시간: ' + [cntText(l.lesson_cnt), minText(l.lesson_min)].filter(Boolean).join(' · '));
+    if (l.inst_owned) lines.push('- 악기: ' + l.inst_owned);
+    if (l.start_when) lines.push('- 시작 희망: ' + l.start_when);
+    lines.push('');
+    lines.push('아래 링크에서 1분이면 응답하실 수 있어요. (로그인 없이)');
+    lines.push(linkFor('respond', c.token));
+    return lines.join('\n');
+  }
+
+  /* ---------- 프로필 현행화 안내 문구 (2026-12-06 제이 님 요청 · 2종) ----------
+     두 문구 모두 {선생님성함}·{개별 profile-update 링크}를 채워 넣는다.
+     2026-12-09 제이 님 요청: 문자 오발송 위험 때문에 실명 대신 마스킹(김*수)을 넣는다.
+     문구의 다른 내용(링크·혜택 설명)은 그대로 둔다. */
+  const PROFILE_TEXT_BASIC = [
+    '안녕하세요, {name} 선생님! 레슨나라입니다 :)',
+    '',
+    '이번에 레슨나라 홈페이지를 새롭게 개편하면서, 기존에 등록해 주신 선생님들의 프로필을 최신 상태로 정리하고 있어요.',
+    '',
+    '요즘 레슨 가능하신 지역이나 요일, 변동된 경력이 있으시면 아래 링크에서 간단히 수정해 주시겠어요?',
+    '프로필을 업데이트해 두시면 새 레슨 문의가 들어올 때 우선적으로 매칭 안내를 드리고 있습니다.',
+    '',
+    '▶ 프로필 확인·수정하기',
+    '{link}',
+    '',
+    '편하신 시간에 한 번만 확인 부탁드려요. 감사합니다!',
+  ].join('\n');
+
+  const PROFILE_TEXT_DEC = [
+    '안녕하세요, {name} 선생님! 레슨나라입니다.',
+    '',
+    '홈페이지가 새롭게 바뀌면서 기존 선생님 프로필을 업데이트하고 있어요.',
+    '12월 안에 현재 레슨 가능 지역·요일과 학력 인증(재학/졸업증명서 등)을 마쳐주시면 신규 매칭 시 1순위 추천과 인증 선생님 배지를 바로 적용해 드리고 있습니다. (연결비·가입비 없음)',
+    '',
+    '1분이면 수정 가능하니 아래 링크에서 한 번만 확인해 주세요!',
+    '',
+    '▶ 내 프로필 업데이트하기',
+    '{link}',
+    '',
+    '궁금하신 점 있으시면 편하게 답장 주세요 :)',
+  ].join('\n');
+
+  function profileUpdateText(t, variant) {
+    const tpl = variant === 'dec' ? PROFILE_TEXT_DEC : PROFILE_TEXT_BASIC;
+    return tpl.replace('{name}', smsMaskName(t.name) || t.masked || '선생님').replace('{link}', linkFor('profile-update', t.token));
+  }
+
+  /* 문자 문구용 성함 마스킹 — 정*진(3자 이상 가운데 *), 김*(2자 뒤 1자), 외자 그대로.
+     문자는 번호가 바뀐 사람에게도 갈 수 있어 실명을 싣지 않는다. */
+  function smsMaskName(raw) {
+    const s = String(raw || '').replace(/선생님/g, '').replace(/\s+/g, '').trim();
+    if (!s) return '';
+    const chars = Array.from(s);
+    if (chars.length <= 1) return chars.join('');
+    if (chars.length === 2) return chars[0] + '*';
+    return chars[0] + '*'.repeat(chars.length - 2) + chars[chars.length - 1];
+  }
+
+  /* 인증 요청 카톡·문자 문구 — 성함은 smsMaskName()으로 마스킹(김*늘)해 넣고 본인 전용 링크가 자동으로 채워진다.
+     번호가 바뀐 사람에게도 갈 수 있어 실명을 싣지 않는다. (자동 발송 없음, 복사·문자만) */
+  const VERIFY_REQUEST_TEXT = [
+    '{name} 선생님, 레슨나라에 등록해 주셔서 감사합니다 :)',
+    '',
+    '확실한 매칭을 위해 졸업증명서, 재학증명서 또는 학생증 사진 1장을 아래 링크에 업데이트해 주세요. (주민번호 등 민감한 정보는 가리셔도 되며, 전공 확인 후 `✓ 인증 선생님` 배지가 붙어 매칭 시 우선 추천됩니다.)',
+    '',
+    '▶ 서류 업로드 및 프로필 수정: {link}',
+  ].join('\n');
+
+  function verifyRequestText(t) {
+    return VERIFY_REQUEST_TEXT.replace('{name}', smsMaskName(t.name) || t.masked || '선생님')
+      .replace('{link}', linkFor('profile-update', t.token) + '&verify=1');
+  }
+
+  function parentSummaryText(c, st) {
+    const l = (st && st.lesson) || {};
+    const lines = ['[레슨나라] ' + (c.masked || c.name || 'OO') + ' 선생님 프로필 요약'];
+    if (c.registered === false) {
+      lines.push('· 지원 과목: ' + subjText(l.subject_1, l.kind_1));
+      if (c.avail_days || c.apply_days) lines.push('· 가능 요일·시간: ' + (c.avail_days || c.apply_days));
+      if (c.apply_note) lines.push('· 소개: ' + c.apply_note);
+      lines.push('· 홈페이지에서 직접 지원한 선생님입니다. (경력·학력은 방문상담에서 확인)');
+    } else {
+      lines.push('· 과목: ' + subjText(c.subject_1, c.kind_1));
+      if (c.career) lines.push('· 경력: ' + (API.label(API.CAREER, c.career) || c.career));
+      if (c.school || c.major) lines.push('· 학력(대학교): ' + [c.school, c.major].filter(Boolean).join(' '));
+      if (c.grad_school || c.grad_major) lines.push('· 학력(대학원): ' + [c.grad_school, c.grad_major].filter(Boolean).join(' '));
+      if (c.area) lines.push('· 레슨 가능 지역: ' + c.area);
+      if (c.days || c.avail_days) lines.push('· 가능 요일: ' + (c.days || c.avail_days));
+      if (c.verified) lines.push('· ✓ 인증 선생님');
+    }
+    lines.push('');
+    lines.push('방문상담 후 결정하실 수 있습니다. (시작 전 15분 무료 방문상담)');
+    return lines.join('\n');
+  }
+
+  /* 매칭 확정 후: 선생님 본인에게 보내는 [학부모 연락처] 문구 — 실명 사용 */
+  function teacherContactText(c, st) {
+    const l = st.lesson || {};
+    const rows = [];
+    rows.push('[레슨나라] ' + (c.name || c.masked) + ' 선생님, 매칭이 확정되었습니다.');
+    rows.push('- 레슨번호: #' + (l.no || '-'));
+    rows.push('- 과목: ' + subjText(l.subject_1, l.kind_1) + (l.subject_2 ? ' · ' + subjText(l.subject_2, l.kind_2) : ''));
+    if (l.writer || l.cell) {
+      rows.push('- 학생이름: ' + (l.writer || '-') + (l.cell ? ' (' + l.cell + ')' : ''));
+    } else {
+      rows.push('- 레슨생 연락처: 관리자 화면의 신청 상세에서 확인해 주세요.');
+    }
+    if (l.addr) rows.push('- 레슨 지역: ' + l.addr + (l.post ? ' (' + l.post + ')' : ''));
+    if (l.hope_day) rows.push('- 희망 요일: ' + l.hope_day);
+    if (c.consult_date || c.first_lesson_date) {
+      rows.push('- 방문상담: ' + (c.consult_date || '협의') + ' / 첫 수업: ' + (c.first_lesson_date || '협의'));
+    }
+    rows.push('');
+    rows.push('최대한 빨리 안내드린 레슨생 번호로 연락하셔서 방문상담과 첫 수업 일정을 잡아주세요. 첫달 레슨비는 학부모님께 직접 받으셔서, 매칭 수수료를 레슨나라로 입금해주시면 됩니다.');
+    rows.push('상담 전화가 끝난 후 방문일정 입력 페이지에 방문상담·첫 수업 날짜를 바로 입력해주세요.');
+    rows.push('');
+    rows.push('방문일정 입력 페이지: ' + linkFor('respond', c.token));
+    return rows.join('\n');
+  }
+
+  /* 매칭 확정 후: 학부모에게 보내는 [확정 선생님 연락처] 문구 — 연락처는 이때 공개 */
+  function parentContactText(c, st) {
+    const l = st.lesson || {};
+    const rows = [];
+    rows.push('[레슨나라] 학부모님, 선생님 스케줄이 확인되어 매칭이 확정되었습니다.');
+    rows.push('- 레슨번호: #' + (l.no || '-'));
+    rows.push('- 확정 선생님: ' + (c.name || '-') + ' 선생님' + (c.verified ? ' (✓ 인증 선생님)' : ''));
+    if (c.phone) rows.push('- 선생님 연락처: ' + c.phone);
+    rows.push('- 과목: ' + subjText(c.subject_1, c.kind_1));
+    if (c.career) rows.push('- 경력: ' + (API.label(API.CAREER, c.career) || c.career));
+    if (c.consult_date || c.first_lesson_date) {
+      rows.push('- 방문상담: ' + (c.consult_date || '협의') + ' / 첫 수업: ' + (c.first_lesson_date || '협의'));
+    }
+    rows.push('');
+    rows.push('선생님이 수업 중이 아니실 때 최대한 빨리 연락드릴 예정이오니, 안내드린 선생님 번호로 전화가 오면 잘 받아주세요.');
+    rows.push('방문 상담 일정을 잡으신 후 레슨 첫 시작 전 선생님께 레슨비를 직접 지급하시면 됩니다.');
+    rows.push('문의: 카카오톡 채널 ‘레슨나라’');
+    return rows.join('\n');
+  }
+
+  /* 선생님에게 보내는 [일정·정산 입력] 링크 */
+  function reportLinkText(c, st) {
+    const l = st.lesson || {};
+    return ['[레슨나라] ' + (c.name || c.masked) + ' 선생님, 방문상담·첫 수업 일정과 첫 달 레슨비를 입력해 주세요.',
+      '- 레슨번호: #' + (l.no || '-') + ' · ' + subjText(l.subject_1, l.kind_1),
+      '아래 링크에서 로그인 없이 바로 입력하실 수 있습니다. 입력하시면 첫 달 매칭 수수료가 자동 계산됩니다.',
+      linkFor('respond', c.token)].join('\n');
+  }
+
+  /* ---------- 12월 이벤트 · 정산 계산기 ---------- */
+  function eventStripHtml(st) {
+    const l = st.lesson || {};
+    const reg = String(l.reg_date || '').slice(0, 10);
+    if (!(reg >= '2026-12-01' && reg <= '2026-12-31')) return '';
+    const amt = l.companion_yn ? 20000 : 10000;
+    return '<div class="adm-event-strip">' +
+      '<span class="adm-st adm-ref">12월 이벤트 대상</span> ' +
+      '<b>학부모 첫 달 레슨비 ' + num(amt) + '원 할인</b>' +
+      '<span class="adm-dim">신청일 ' + esc(reg) + ' · ' + (l.companion_yn
+        ? '가족·친구 동반 신청(-' + num(20000) + '원)'
+        : '일반 신청(-' + num(10000) + '원)') + ' · 할인액은 레슨나라가 수수료에서 부담합니다(정산 계산기에 자동 적용).</span>' +
+      (l.companion_note ? '<span class="adm-dim">동반: ' + esc(l.companion_note) + '</span>' : '') +
+    '</div>';
+  }
+
+  let settleState = null;
+
+  function settleSelected(st) {
+    return ((st && st.candidates) || []).filter((c) => c.selected)[0] || null;
+  }
+
+  function settleDefaults(st) {
+    const c = settleSelected(st);
+    if (!c) return null;
+    const base = Number((st.settings || {}).fee_rate || 50);
+    const autoSupport = Number((st.lesson || {}).parent_support_auto || 0);
+    const saved = c.fee_calc_by === 'admin';
+    const support = saved ? Number(c.fee_parent_support || 0) : autoSupport;
+    let rate = c.fee_rate != null ? Number(c.fee_rate) : (c.ref_eligible ? Math.max(base - 10, 0) : base);
+    return {
+      cid: c.id, fee: c.monthly_fee == null ? '' : String(c.monthly_fee),
+      support: String(support), applied: support > 0,
+      rate: rate, base: base,
+      autoSupport: autoSupport, refEligible: !!c.ref_eligible, saved: saved,
+    };
+  }
+
+  /* 2026-12-06: 방문상담 예치금 차감을 없얬다. ‘성사 후 정산’ — 수수료에서 학부모 할인분만 뺀다.
+     (12월 학부모 지원금 -10,000/-20,000 과 친구 추천 40% 할인 계산은 그대로 유지) */
+  function settleCompute(s) {
+    const fee = Math.max(Number(s.fee || 0), 0);
+    const support = s.applied ? Math.max(Number(s.support || 0), 0) : 0;
+    const rate = Number(s.rate || 0);
+    const total = Math.round(fee * rate / 100);
+    const pays = Math.max(fee - support, 0);
+    const raw = total - support;
+    return { fee: fee, support: support, rate: rate, total: total, pays: pays, raw: raw, remain: Math.max(raw, 0) };
+  }
+
+  function settleHtml(st) {
+    const c = settleSelected(st);
+    const l = st.lesson || {};
+    if (!c) {
+      return '<div class="adm-settle adm-settle-empty">' +
+        '<b>정산 계산기</b>' +
+        '<p>선생님을 <b>매칭 확정</b>하면 첫 달 레슨비·수수료·12월 이벤트를 자동 계산하는 정산 계산기가 열립니다.</p>' +
+      '</div>';
+    }
+    if (c.settled_at) {
+      return '<div class="adm-settle adm-settle-empty">' +
+        '<b>정산 계산기</b> <span class="adm-st adm-done">정산 완료</span>' +
+        '<p>이 건은 정산 완료 처리되었습니다. (첫 달 레슨비 ' + num(c.monthly_fee) + '원 · 수수료 ' + esc(c.fee_rate || 50) + '% ' + num(c.fee_total) + '원 · 선생님 → 레슨나라 입금액 <b>' + num(c.fee_remaining) + '원</b>)</p>' +
+        '<p class="adm-dim">금액을 고치려면 [정산 완료 취소]를 먼저 눌러 주세요. (메모: ' + esc(c.settle_note || '') + ')</p>' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="match-settle-undo" data-id="' + esc(c.id) + '">정산 완료 취소</button>' +
+      '</div>';
+    }
+    settleState = settleDefaults(st);
+    const s = settleState;
+    const base = s.base;
+    const friend = Math.max(base - 10, 0);
+    const reg = String(l.reg_date || '').slice(0, 10);
+    const inDec = reg >= '2026-12-01' && reg <= '2026-12-31';
+    const rateOpts = [base, friend];
+    if (rateOpts.indexOf(Number(s.rate)) < 0) rateOpts.push(Number(s.rate));
+    return '<div class="adm-settle" id="adm-settle">' +
+      '<div class="adm-settle-head">' +
+        '<div><b>정산 계산기</b> ' + (inDec ? '<span class="adm-st adm-ref">12월 이벤트 자동 적용</span>' : '') +
+          (c.fee_ref_event ? ' <span class="adm-st adm-done">친구 추천 40%</span>' : '') + '</div>' +
+        '<p>확정 선생님 <b>' + esc(c.masked || c.name) + '</b> ' + matchedChip(c.deposit_status) + '</p>' +
+      '</div>' +
+      '<div class="adm-settle-form">' +
+        '<label class="adm-ef"><span>첫 달 레슨비 (원)</span><input class="input" id="adm-settle-fee" type="number" min="0" step="10000" placeholder="예: 200000" value="' + esc(s.fee) + '" /></label>' +
+        '<label class="adm-ef"><span>매칭 수수료율</span><select class="input" id="adm-settle-rate">' +
+          rateOpts.map((r) => '<option value="' + r + '"' + (Number(s.rate) === Number(r) ? ' selected' : '') + '>' + r + '%' +
+            (Number(r) === Number(friend) ? ' · 친구 추천 이벤트' : Number(r) === Number(base) ? ' · 기본' : ' · 저장값') + '</option>').join('') +
+        '</select></label>' +
+        '<label class="adm-settle-check"><input type="checkbox" id="adm-settle-event"' + (s.applied ? ' checked' : '') + ' /> <span>12월 학부모 할인 적용 (레슨나라 부담)</span></label>' +
+        '<label class="adm-ef"><span>학부모 할인금 (원)</span><input class="input" id="adm-settle-support" type="number" min="0" step="10000" value="' + esc(s.support) + '"' + (s.applied ? '' : ' disabled') + ' /></label>' +
+      '</div>' +
+      '<p class="adm-settle-note" id="adm-settle-eventnote">' + (inDec
+        ? '신청일 ' + esc(reg) + ' · ' + (l.companion_yn ? '가족·친구 동반 신청' : '일반 신청') + ' → 학부모 할인 <b>-' + num(Number(l.parent_support_auto || 0)) + '원</b> 자동 적용 (레슨나라가 수수료에서 부담)' + (l.companion_note ? ' (동반: ' + esc(l.companion_note) + ')' : '')
+        : '신청일 ' + esc(reg || '-') + ' · 12월 이벤트 기간(2026-12-01~12-31) 밖이라 학부모 할인은 자동 적용되지 않습니다. 필요하면 직접 입력하세요.') + '</p>' +
+      '<p class="adm-settle-note" id="adm-settle-refnote">' + (s.refEligible
+        ? '<b>친구 추천 이벤트 대상</b> (추천인 ' + esc(c.referrer_name || '-') + (c.referrer_major ? ' · ' + esc(c.referrer_major) : '') + ') → 수수료 <b>' + friend + '%</b> 자동 적용'
+        : (c.referrer_name
+          ? '추천인 ' + esc(c.referrer_name) + (c.referrer_major ? ' · ' + esc(c.referrer_major) : '') + ' · 이미 추천 혜택을 사용한 선생님이라 기본 ' + base + '%가 적용됩니다. 필요하면 직접 40%로 바꿀 수 있습니다.'
+          : '추천인 정보가 없는 선생님입니다. (친구 추천 이벤트 대상 아님)')) + '</p>' +
+      '<div id="adm-settle-out"></div>' +
+      '<div class="adm-edit-actions"><button class="btn btn-primary btn-sm" type="button" data-admin-action="settle-save" id="adm-settle-save">계산 저장</button>' +
+        '<span class="adm-dim" id="adm-settle-hint">' + (c.fee_calc_by === 'admin' ? '관리자가 저장한 계산값입니다.' : (c.report_at ? '선생님이 입력한 계산값입니다.' : '아직 저장되지 않았습니다.')) + '</span></div>' +
+    '</div>';
+  }
+
+  function paintSettle() {
+    const box = document.getElementById('adm-settle-out');
+    const s = settleState;
+    if (!box || !s) return;
+    const k = settleCompute(s);
+    const supEl = document.getElementById('adm-settle-support');
+    if (supEl) supEl.disabled = !s.applied;
+    if (!k.fee) {
+      box.innerHTML = '<div class="adm-settle-empty-line">첫 달 레슨비를 입력하면 두 정산 금액이 자동 계산됩니다.</div>';
+      return;
+    }
+    box.innerHTML = '<div class="adm-settle-out">' +
+      '<div class="adm-settle-line"><span>학부모 → 선생님 입금액</span><b>' + num(k.pays) + '원</b></div>' +
+      '<div class="adm-settle-sub">첫 달 레슨비 ' + num(k.fee) + '원' + (k.support > 0 ? ' − 12월 학부모 할인 ' + num(k.support) + '원' : '') + '</div>' +
+      '<div class="adm-settle-line"><span>총 매칭 수수료 (' + k.rate + '%)</span><b>' + num(k.total) + '원</b></div>' +
+      (k.support > 0 ? '<div class="adm-settle-line"><span>− 학부모 할인분 레슨나라 부담</span><b>−' + num(k.support) + '원</b></div>' : '') +
+      '<div class="adm-settle-line adm-settle-total"><span>선생님 → 레슨나라 입금액</span><b>' + num(k.remain) + '원</b></div>' +
+      '<div class="adm-settle-sub">계산식: ' + num(k.total) + (k.support > 0 ? ' − ' + num(k.support) : '') + ' = ' + num(k.remain) + '원</div>' +
+      (k.raw < 0 ? '<div class="adm-settle-warn">학부모 할인분이 수수료보다 ' + num(-k.raw) + '원 많아 잔액은 0원으로 처리됩니다. (음수 잔액은 청구하지 않습니다)</div>' : '') +
+      '<div class="adm-settle-sum"><b>검산 요약</b>' +
+        '<div><span>학부모 실입금액 (선생님께)</span><b>' + num(k.pays) + '원</b></div>' +
+        '<div><span>선생님 → 레슨나라 입금액</span><b>' + num(k.remain) + '원</b></div>' +
+        '<div><span>선생님 최종 수령액 (수수료 정산 후)</span><b>' + num(Math.max(k.pays - k.remain, 0)) + '원</b></div>' +
+        '<div><span>레슨나라 실수입</span><b>' + num(k.remain) + '원</b></div>' +
+      '</div>' +
+      (k.support > 0 ? '<div class="adm-settle-warn2">12월 학부모 할인 ' + num(k.support) + '원은 학부모가 덜 내고 레슨나라가 수수료에서 부담하는 금액입니다. 위에서 <b>학부모 입금액 계산</b>과 <b>수수료 차감</b>에 각각 한 번씩만 반영되며, 같은 금액을 두 번 차감하지 않습니다.</div>' : '') +
+    '</div>';
+  }
+
+  function readSettle() {
+    if (!settleState) return null;
+    const s = settleState;
+    s.fee = (document.getElementById('adm-settle-fee') || {}).value || '';
+    s.support = (document.getElementById('adm-settle-support') || {}).value || '0';
+    s.applied = !!((document.getElementById('adm-settle-event') || {}).checked);
+    s.rate = Number((document.getElementById('adm-settle-rate') || {}).value || s.base);
+    return s;
+  }
+
+  async function saveSettle(btn) {
+    const s = readSettle();
+    if (!s) return;
+    const k = settleCompute(s);
+    if (!k.fee) { toastAdmin('첫 달 레슨비를 입력해 주세요.'); return; }
+    if (btn) btn.disabled = true;
+    try {
+      const r = await apiRpc('ln_admin_settle_calc', {
+        p_lesson_no: matchState.lesson,
+        p_candidate_id: s.cid,
+        p_monthly_fee: k.fee,
+        p_rate: k.rate,
+        p_parent_support: k.support,
+        p_save: true,
+      });
+      toastAdmin('정산을 저장했습니다. 학부모 실입금 ' + num(r.parent_pays) + '원 · 선생님 → 레슨나라 ' + num(r.fee_remaining) + '원');
+      await loadMatch(matchState.lesson);
+    } catch (err) {
+      toastAdmin(err.message || '정산을 저장하지 못했습니다.');
+    } finally { if (btn) btn.disabled = false; }
+  }
+
+  function nextStageOf(stage) {
+    const i = STAGES.indexOf(stage || '신규문의');
+    return (i >= 0 && i < STAGES.length - 1) ? STAGES[i + 1] : '';
+  }
+
+  /* 관리자가 지금 무엇을 누르면 되는지 한 곳에 모아 보여 주는 패널 */
+  function nextStepHtml(st, sel) {
+    const l = st.lesson || {};
+    const cands = st.candidates || [];
+    const head = '<div class="adm-next" id="adm-next">';
+    const parentPhone = l.cell || '';
+    if (!sel) {
+      const ready = cands.filter((c) => c.response === '가능')[0];
+      return head + '<div class="adm-next-head"><b>지금 할 일</b><span class="adm-st adm-ing">' + esc(stageText(l.stage || '신규문의')) + '</span></div>' +
+        '<p>' + (ready
+          ? '<b>' + esc(ready.name || ready.masked) + '</b> 선생님이 <b>수업 가능</b>으로 응답했습니다. 학부모님께 [학부모 전달용 요약]을 보낸 뒤 <b>[매칭 확정 · 연락처 연결]</b>을 눌러 주세요.'
+          : (cands.length
+            ? '선생님 응답을 기다리는 중입니다. [카톡 문구+링크]를 복사해 전달하고, 응답이 오면 [매칭 확정 · 연락처 연결]을 눌러 주세요.'
+            : '‘조건 맞는 선생님 추천’으로 후보를 고르고 [카톡 문구+링크]를 복사해 전달해 주세요.')) + '</p>' +
+        (ready
+          ? '<div class="adm-next-actions">' +
+              '<button class="btn btn-primary btn-sm" type="button" data-admin-action="match-select" data-id="' + esc(ready.id) + '">매칭 확정 · 연락처 연결</button>' +
+              '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="match-copy-summary" data-id="' + esc(ready.id) + '">학부모 전달용 요약</button>' +
+              smsButton(parentPhone, parentSummaryText(ready, st), '요약 문자') +
+              '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="match-copy-kakao" data-id="' + esc(ready.id) + '">선생님 카톡 문구+링크</button>' +
+              smsButton(ready.phone || ready.apply_phone, kakaoMatchText(ready, st), '섭외 문자') +
+            '</div>'
+          : '') +
+        '</div>';
+    }
+    /* 기존 데이터 호환: 예전 화면에서 ‘최종 선택’만 되고 연락처가 열리지 않은 건은 여기서 한 번에 확정한다. */
+    if ((sel.deposit_status || 'none') !== '입금확인') {
+      return head + '<div class="adm-next-head"><b>지금 할 일 · 매칭 확정</b><span class="adm-st adm-ing">연락처 연결 전</span></div>' +
+        '<p><b>' + esc(sel.name || sel.masked) + '</b> 선생님이 최종 후보로 선택되어 있습니다. <b>[매칭 확정 · 연락처 연결]</b>을 누르면 진행 단계가 <b>방문상담 예정</b>으로 바뀌고 학부모님·선생님 양쪽 연락처가 바로 공개됩니다.</p>' +
+        '<div class="adm-next-actions">' +
+          '<button class="btn btn-primary btn-sm" type="button" data-admin-action="match-select" data-id="' + esc(sel.id) + '">매칭 확정 · 연락처 연결</button>' +
+          '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="match-copy-kakao" data-id="' + esc(sel.id) + '">선생님 카톡 문구+링크</button>' +
+          smsButton(sel.phone || sel.apply_phone, kakaoMatchText(sel, st), '섭외 문자') +
+        '</div></div>';
+    }
+    if (sel.settled_at) {
+      return head + '<div class="adm-next-head"><b>정산 완료</b><span class="adm-st adm-done">완료</span></div>' +
+        '<p>정산이 완료되었습니다. 선생님 → 레슨나라 입금액은 <b>' + num(sel.fee_remaining) + '원</b>' +
+          (sel.settle_note ? ' · 메모: ' + esc(sel.settle_note) : '') + '</p>' +
+        '<div class="adm-next-actions">' +
+          '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="match-copy-teacher-contact" data-id="' + esc(sel.id) + '">선생님 연락처 문구</button>' +
+          smsButton(sel.phone || sel.apply_phone, teacherContactText(sel, st), '문자') +
+          '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="match-copy-parent-contact" data-id="' + esc(sel.id) + '">학부모 연락처 문구</button>' +
+          smsButton(parentPhone, parentContactText(sel, st), '문자') +
+          '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="match-settle-undo" data-id="' + esc(sel.id) + '">정산 완료 취소</button>' +
+        '</div></div>';
+    }
+    return head + '<div class="adm-next-head"><b>지금 할 일 · 연락처 전달 & 일정</b><span class="adm-st adm-done">매칭 확정 · 연락처 공개</span> ' + proceedChip(sel.proceed) + '</div>' +
+      '<p>매칭이 확정되어 학부모님·선생님 <b>양쪽 연락처가 공개</b>되었습니다. 아래 문구를 복사하거나 <b>[문자]</b>로 바로 보내 주세요. 학부모님 연락처는 선생님이 링크에서 <b>진행 가능</b>을 누르면 열립니다.</p>' +
+      (sel.proceed === '어려움'
+        ? '<p class="adm-next-alert">선생님이 <b>진행 어려움</b>으로 답했습니다' + (sel.decline_reason ? ' · 사유: ' + esc(sel.decline_reason) : '') +
+          ' — 학부모님 연락처와 일정 입력이 닫혀 있습니다. 다른 선생님을 다시 선택하거나 선생님과 협의해 주세요.</p>'
+        : (sel.proceed === '가능'
+          ? '<p class="adm-dim">1단계 응답 완료: 학부모님 연락처가 열렸습니다. 선생님이 3단계에서 일정을 입력하면 📅 캘린더에 표시됩니다.</p>'
+          : '<p class="adm-dim">선생님이 링크 1단계에서 <b>진행 가능</b>을 누르면 학부모님 연락처가 열립니다.</p>')) +
+      '<div class="adm-next-actions">' +
+        '<button class="btn btn-primary btn-sm" type="button" data-admin-action="match-copy-teacher-contact" data-id="' + esc(sel.id) + '">선생님께 학부모 연락처 문구</button>' +
+        smsButton(sel.phone || sel.apply_phone, teacherContactText(sel, st), '문자', 'btn-soft') +
+        '<button class="btn btn-primary btn-sm" type="button" data-admin-action="match-copy-parent-contact" data-id="' + esc(sel.id) + '">학부모님께 선생님 연락처 문구</button>' +
+        smsButton(parentPhone, parentContactText(sel, st), '문자', 'btn-soft') +
+        '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="match-copy-report" data-id="' + esc(sel.id) + '">일정·정산 입력 링크</button>' +
+        smsButton(sel.phone || sel.apply_phone, reportLinkText(sel, st), '문자') +
+        (sel.report_at
+          ? '<button class="btn btn-soft btn-sm" type="button" data-admin-action="match-settle-done" data-id="' + esc(sel.id) + '">정산 완료 처리</button>'
+          : '') +
+      '</div>' +
+      (sel.report_at
+        ? '<p class="adm-dim">선생님 입력: 방문상담 ' + esc(sel.consult_date || '미정') + ' · 첫 수업 ' + esc(sel.first_lesson_date || '미정') + ' · 월 레슨비 ' + num(sel.monthly_fee) + '원</p>'
+        : '<p class="adm-dim">선생님이 링크에서 일정·레슨비를 입력하면 [정산 완료 처리]가 열립니다. (정산 계산기에서 먼저 저장해도 됩니다)</p>') +
+      '</div>';
+  }
+
+  /* 관리자 일정 직접 입력·수정 (저장하면 캘린더·진행 단계에 반영) */
+  function scheduleEditorHtml(st, sel) {
+    if (!sel) return '';
+    return '<div class="adm-sched" id="adm-sched">' +
+      '<div class="adm-sched-head"><b>방문상담 · 첫 수업 일정</b> ' +
+        (sel.report_at ? '<span class="adm-st adm-done">선생님 입력 완료</span>' : '<span class="adm-st adm-wait">미입력</span>') +
+        (sel.settled_at ? ' <span class="adm-st adm-done">정산 완료</span>' : '') +
+        '<span class="adm-dim">선생님이 #/respond 3단계에서 입력한 일정입니다. 직접 고쳐 저장하면 <b>📅 일정 캘린더</b>에 바로 반영됩니다.</span></div>' +
+      '<div class="adm-sched-form">' +
+        '<label class="adm-ef"><span>방문상담 날짜</span><input class="input" id="adm-sched-consult" type="date" value="' + esc(sel.consult_date || '') + '" /></label>' +
+        '<label class="adm-ef"><span>상담 시간 (선택)</span><input class="input" id="adm-sched-time" maxlength="20" placeholder="예: 오후 7시" value="' + esc(sel.consult_time || '') + '" /></label>' +
+        '<label class="adm-ef"><span>첫 수업 시작일</span><input class="input" id="adm-sched-first" type="date" value="' + esc(sel.first_lesson_date || '') + '" /></label>' +
+        '<button class="btn btn-primary btn-sm" type="button" data-admin-action="match-schedule-save" data-id="' + esc(sel.id) + '">일정 저장</button>' +
+      '</div>' +
+      (sel.proceed === '어려움'
+        ? '<p class="adm-sched-alert">선생님이 <b>진행 어려움</b>으로 답했습니다' + (sel.decline_reason ? ' · 사유: ' + esc(sel.decline_reason) : '') +
+          ' — 학부모님 연락처와 일정 입력이 닫혀 있습니다. 다른 선생님을 다시 선택하거나 진행 방향을 정해 주세요.</p>'
+        : (sel.proceed === '가능' ? '<p class="adm-dim">선생님 1단계 응답: <b>진행 가능</b>' + (sel.proceed_at ? ' · ' + esc(dateOf(sel.proceed_at)) : '') + '</p>'
+          : (sel.deposit_status === '입금확인' ? '<p class="adm-dim">선생님이 아직 1단계(진행 가능 여부)에 답하지 않았습니다. 답하면 학부모님 연락처가 열립니다.</p>' : ''))) +
+    '</div>';
+  }
+
+  async function saveSchedule(candidateId, btn) {
+    const c = candById(candidateId);
+    if (!c) return;
+    const consult = (document.getElementById('adm-sched-consult') || {}).value || '';
+    const time = ((document.getElementById('adm-sched-time') || {}).value || '').trim();
+    const first = (document.getElementById('adm-sched-first') || {}).value || '';
+    if (!consult) { toastAdmin('방문상담 날짜를 선택해 주세요.'); return; }
+    if (!first) { toastAdmin('첫 수업 시작일을 선택해 주세요.'); return; }
+    if (btn) btn.disabled = true;
+    try {
+      const r = await apiRpc('ln_admin_schedule_save', {
+        p_lesson_no: matchState.lesson,
+        p_candidate_id: Number(c.id),
+        p_consult_date: consult,
+        p_first_lesson: first,
+        p_consult_time: time || null,
+        p_note: null,
+      });
+      toastAdmin('일정을 저장했습니다. 📅 일정 캘린더에 반영됩니다.');
+      await loadMatch(matchState.lesson);
+      const lrow = (state.lesson.all || []).filter((x) => String(x.bd_idx) === String(matchState.lesson))[0];
+      if (lrow && r && r.stage) { lrow.bd_stage = r.stage; applyLessonFilters(); }
+      if (r && r.stage) syncStageSelect(r.stage);
+      calState().rows = [];
+    } catch (err) {
+      toastAdmin(err.message || '일정을 저장하지 못했습니다.');
+    } finally { if (btn) btn.disabled = false; }
+  }
+
+  function matchBlockHtml(st) {
+    const cands = st.candidates || [];
+    const sel = cands.filter((c) => c.selected)[0];
+    const l = st.lesson || {};
+    const webN = cands.filter((c) => c.apply_source === 'web').length;
+    const unregN = cands.filter((c) => c.registered === false).length;
+    const head = '<div class="adm-match-head">' +
+      '<div><b>매칭 후보 · 선생님 응답</b>' +
+        '<p>추천 → 응답 링크 복사(직접 전달) → 응답 확인 → <b>매칭 확정(연락처 연결)</b> → 일정·정산 순서로 진행합니다. ' +
+        '<span class="adm-dim">매칭 확정과 동시에 양쪽 연락처가 공개됩니다. 링크·문구는 자동 발송되지 않습니다.</span></p>' +
+        (webN ? '<p class="adm-match-sel"><span class="adm-st adm-web">웹 지원 ' + webN + '명</span> ' +
+          (unregN ? '<span class="adm-st adm-wait">미등록 직접지원 ' + unregN + '명</span> ' : '') +
+          '<span class="adm-dim">홈페이지 레슨 상세에서 바로 지원한 선생님입니다.</span></p>' : '') +
+        (sel ? '<p class="adm-match-sel">확정 선생님: <b>' + esc(sel.name) + '</b> ' + responseChip(sel.response) + ' ' + proceedChip(sel.proceed) + ' ' + matchedChip(sel.deposit_status) +
+          (sel.settled_at ? ' <span class="adm-st adm-done">정산 완료</span>' : '') + '</p>' : '') +
+      '</div>' +
+      '<div>' +
+        '<button class="btn btn-primary btn-sm" type="button" data-admin-action="match-recommend">조건 맞는 선생님 추천</button>' +
+        '<label class="adm-rec-toggle" title="공개 목록에 없는 예전 선생님 계정도 후보로 함께 봅니다"><input type="checkbox" id="adm-rec-inactive" data-rec-inactive /> 비활성 선생님 포함</label>' +
+        (nextStageOf(l.stage)
+          ? '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="match-advance">다음 단계 → ' + esc(stageText(nextStageOf(l.stage))) + '</button>'
+          : '') +
+      '</div>' +
+    '</div>';
+
+    const recBox = '<div id="adm-match-recommend"></div>';
+
+    const rows = cands.length ? cands.map((c) => {
+      const sel2 = c.selected;
+      const web = c.apply_source === 'web';
+      const unreg = c.registered === false;
+      const sub = unreg
+        ? ['미등록 직접지원', c.apply_phone, c.apply_days || c.avail_days].filter(Boolean).join(' · ')
+        : [subjText(c.subject_1, c.kind_1), c.career ? (API.label(API.CAREER, c.career) || '') : '', c.school, c.area].filter(Boolean).join(' · ');
+      const bAge = unreg ? null : birthOfCand(c);
+      return '<div class="adm-cand' + (sel2 ? ' on' : '') + (unreg ? ' unreg' : '') + '">' +
+        '<div class="adm-cand-main">' +
+          '<b>' + esc(c.name || c.masked) + '</b> <span class="adm-dim">' + esc(c.masked) + '</span> ' +
+          (c.verified ? '<span class="adm-st adm-done">✓ 인증</span>' : '') +
+          (c.referrer_name ? '<span class="adm-st adm-ref" title="추천인: ' + esc(c.referrer_name + (c.referrer_major ? ' · ' + c.referrer_major : '')) + '">' + (c.ref_eligible ? '친구 추천 40% 대상' : '추천인 있음') + '</span>' : '') +
+          (web ? '<span class="adm-st adm-web">웹 지원</span>' : '') +
+          (unreg ? '<span class="adm-st adm-wait">미등록</span>' : '') +
+          (bAge && birthLine(bAge) ? '<span class="adm-st adm-mute" title="생년월일 ' + esc(birthLine(bAge)) + ' · 관리자 전용">' + esc(bAge.text) + '</span>' : '') +
+          (c.status && c.status !== '활성' ? ' <span class="adm-st adm-wait">' + esc(c.status) + '</span>' : '') +
+          '<p>' + esc(sub) + '</p>' +
+          '<p class="adm-dim">' + responseChip(c.response) +
+            (c.proceed ? ' ' + proceedChip(c.proceed) : '') +
+            ((c.avail_days || (unreg && c.apply_days)) ? ' ' + esc(c.avail_days || c.apply_days) : '') +
+            ((web && c.apply_note) ? ' · ' + esc(c.apply_note) : '') +
+            (c.decline_reason ? ' · 사유: ' + esc(c.decline_reason) : '') +
+            (c.deposit_status === '입금확인' ? ' ' + matchedChip('입금확인') : '') + '</p>' +
+        '</div>' +
+        '<div class="adm-cand-actions">' +
+          (unreg ? '' : '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="match-copy-kakao" data-id="' + esc(c.id) + '">카톡 문구+링크</button>' +
+            smsButton(c.phone || c.apply_phone, kakaoMatchText(c, st), '문자') +
+            '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="match-copy-link" data-id="' + esc(c.id) + '">링크만</button>') +
+          '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="match-copy-summary" data-id="' + esc(c.id) + '">학부모 전달용 요약</button>' +
+          smsButton(l.cell, parentSummaryText(c, st), '요약 문자') +
+          (sel2 ? '' : '<button class="btn btn-primary btn-sm" type="button" data-admin-action="match-select" data-id="' + esc(c.id) + '">매칭 확정 · 연락처 연결</button>') +
+          (c.report_at ? '<span class="adm-dim">일정 입력됨 · ' + esc(dateOf(c.report_at)) + '</span>' : '') +
+        '</div>' +
+      '</div>';
+    }).join('') : '<div class="adm-empty">아직 후보가 없습니다. ‘조건 맞는 선생님 추천’으로 후보를 골라 링크를 만들거나, 선생님이 레슨 상세에서 직접 지원하면 이 표에 자동으로 모입니다.</div>';
+
+    return head + eventStripHtml(st) + nextStepHtml(st, sel) + scheduleEditorHtml(st, sel) + recBox + '<div class="adm-cands">' + rows + '</div>' +
+      '<div id="adm-settle-wrap">' + settleHtml(st) + '</div>';
+  }
+
+  function syncStageSelect(stage) {
+    const sel = document.getElementById('adm-status-select');
+    if (sel && stage) sel.value = stage;
+  }
+
+  function includeInactive() {
+    const el = document.getElementById('adm-rec-inactive');
+    return !!(el && el.checked);
+  }
+
+  function recommendHtml(rec) {
+    const cands = (rec && rec.candidates) || [];
+    const inc = !!(rec && rec.include_inactive);
+    if (!cands.length) return '<div class="adm-empty">추천할 선생님이 없습니다. ' + (inc ? '' : '비활성 선생님까지 보려면 [비활성 선생님 포함]을 켜고 다시 추천해 주세요.') + '</div>';
+    const rows = cands.map((c) => {
+      const has = !!c.candidate_id;
+      return '<label class="adm-rec-row' + (has ? ' has' : '') + (c.inactive ? ' inactive' : '') + '">' +
+        '<input type="checkbox" name="adm-rec" value="' + esc(c.teacher_no) + '"' + (has ? ' disabled' : '') + ' />' +
+        '<span class="adm-rec-score">' + esc(c.score) + '</span>' +
+        '<span class="adm-rec-main"><b>' + esc(c.name) + '</b> <span class="adm-dim">' + esc(c.masked) + '</span> ' +
+          (c.verified ? '<span class="adm-st adm-done">✓ 인증</span>' : '') +
+          (c.inactive ? ' <span class="adm-st adm-hold">비활성</span>' : (c.status !== '활성' ? ' <span class="adm-st adm-wait">' + esc(c.status) + '</span>' : '')) +
+          (c.response ? ' ' + responseChip(c.response) : '') +
+          (birthLine(birthOfCand(c)) ? ' <span class="adm-st adm-mute" title="생년월일 ' + esc(birthLine(birthOfCand(c))) + ' · 관리자 전용">' + esc(birthOfCand(c).text) + '</span>' : '') +
+          '<span class="adm-rec-sub">' + esc([subjText(c.subject_1, c.kind_1), c.career ? (API.label(API.CAREER, c.career) || '') : '', c.school, c.major, c.grad_school, c.grad_major, c.area, c.days].filter(Boolean).join(' · ')) + '</span>' +
+        '</span>' +
+      '</label>';
+    }).join('');
+    return '<div class="adm-rec">' +
+      '<div class="adm-rec-head"><b>조건 점수순 추천</b><span class="adm-dim">과목·지역·요일·경력·인증 가점 · 이미 후보인 선생님은 체크할 수 없습니다.' + (inc ? ' · 비활성 선생님은 -30점으로 후순위 포함(최대 15명)' : '') + '</span></div>' +
+      '<div class="adm-rec-list">' + rows + '</div>' +
+      '<div class="adm-rec-foot"><button class="btn btn-primary btn-sm" type="button" data-admin-action="match-create-links">선택한 선생님 응답 링크 만들기</button>' +
+      '<span class="adm-dim">링크를 만든 뒤 각 후보의 [카톡 문구+링크]를 복사해 직접 전달해 주세요.</span></div>' +
+    '</div>';
+  }
+
+  async function loadMatch(lessonId, focusNext) {
+    const box = document.getElementById('adm-match-block');
+    if (!box) return;
+    matchState.lesson = Number(lessonId);
+    matchState.rec = null;
+    try {
+      const st = await apiRpc('ln_admin_match_state', { p_lesson_no: Number(lessonId) });
+      matchState.st = st;
+      settleState = null;
+      box.innerHTML = matchBlockHtml(st);
+      paintSettle();
+      if (focusNext) {
+        const nx = document.getElementById('adm-next');
+        if (nx) nx.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    } catch (err) {
+      box.innerHTML = '<div class="adm-empty">' + esc(err.message || '매칭 정보를 불러오지 못했습니다.') + '</div>';
+    }
+  }
+
+  function candById(id) {
+    return ((matchState.st || {}).candidates || []).filter((c) => String(c.id) === String(id))[0] || null;
+  }
+
+  async function openRecommend(btn) {
+    const box = document.getElementById('adm-match-recommend');
+    if (!box) return;
+    if (btn) btn.disabled = true;
+    box.innerHTML = '<div class="list-loading">조건에 맞는 선생님을 찾는 중…</div>';
+    try {
+      const rec = await apiRpc('ln_admin_recommend', { p_lesson_no: matchState.lesson, p_include_inactive: includeInactive() });
+      matchState.rec = rec;
+      box.innerHTML = recommendHtml(rec);
+    } catch (err) {
+      box.innerHTML = '<div class="adm-empty">' + esc(err.message || '추천을 불러오지 못했습니다.') + '</div>';
+    } finally { if (btn) btn.disabled = false; }
+  }
+
+  async function createMatchLinks(btn) {
+    const ids = Array.from(document.querySelectorAll('input[name="adm-rec"]:checked')).map((x) => Number(x.value));
+    if (!ids.length) { toastAdmin('링크를 만들 선생님을 체크해 주세요.'); return; }
+    if (btn) btn.disabled = true;
+    try {
+      await apiRpc('ln_admin_prepare_links', { p_lesson_no: matchState.lesson, p_teacher_nos: ids, p_allow_inactive: includeInactive() });
+      toastAdmin(ids.length + '명 응답 링크를 만들었습니다. [카톡 문구+링크]를 복사해 전달해 주세요.');
+      await loadMatch(matchState.lesson);
+      const lrow = (state.lesson.all || []).filter((x) => String(x.bd_idx) === String(matchState.lesson))[0];
+      if (lrow) { lrow.bd_stage = '선생님 응답대기'; applyLessonFilters(); }
+      syncStageSelect('선생님 응답대기');
+    } catch (err) {
+      toastAdmin(err.message || '링크를 만들지 못했습니다.');
+    } finally { if (btn) btn.disabled = false; }
+  }
+
+  async function selectTeacher(id, btn) {
+    const c = candById(id);
+    if (!c) return;
+    if (!window.confirm((c.name || c.masked) + ' 선생님으로 매칭을 확정할까요?\n확정하면 진행 단계가 ‘방문상담 예정’으로 바뀌고 학부모님·선생님 양쪽 연락처가 바로 공개됩니다.')) return;
+    if (btn) btn.disabled = true;
+    try {
+      const r = await apiRpc('ln_admin_select_teacher', {
+        p_lesson_no: matchState.lesson,
+        p_teacher_no: c.teacher_no == null ? null : c.teacher_no,
+        p_candidate_id: Number(c.id),
+      });
+      toastAdmin('매칭을 확정했습니다. 아래 [선생님께 학부모 연락처 문구]·[학부모님께 선생님 연락처 문구]를 복사하거나 [문자]로 보내 주세요.');
+      await loadMatch(matchState.lesson, true);
+      const lrow = (state.lesson.all || []).filter((x) => String(x.bd_idx) === String(matchState.lesson))[0];
+      if (lrow) { lrow.bd_stage = (r && r.stage) || '방문상담 예정'; applyLessonFilters(); }
+      syncStageSelect((r && r.stage) || '방문상담 예정');
+      const box = document.getElementById('adm-match-recommend');
+      if (box) box.innerHTML = '';
+    } catch (err) {
+      toastAdmin(err.message || '매칭을 확정하지 못했습니다.');
+    } finally { if (btn) btn.disabled = false; }
+  }
+
+  async function settleDone(id, btn) {
+    const c = candById(id);
+    if (!c) return;
+    if (!window.confirm('정산을 완료 처리할까요?\n진행 단계가 ‘완료’로 바뀝니다. 잘못 눌렀다면 [정산 완료 취소]로 되돌릴 수 있습니다.')) return;
+    if (btn) btn.disabled = true;
+    try {
+      const r = await apiRpc('ln_admin_settle_done', {
+        p_lesson_no: matchState.lesson, p_candidate_id: Number(c.id), p_note: null,
+      });
+      toastAdmin('정산을 완료 처리했습니다. (선생님 → 레슨나라 입금액 ' + num(r && r.fee_remaining) + '원)');
+      await loadMatch(matchState.lesson, true);
+      const lrow = (state.lesson.all || []).filter((x) => String(x.bd_idx) === String(matchState.lesson))[0];
+      if (lrow) { lrow.bd_stage = '완료'; applyLessonFilters(); }
+      syncStageSelect('완료');
+    } catch (err) {
+      toastAdmin(err.message || '정산 완료 처리하지 못했습니다.');
+    } finally { if (btn) btn.disabled = false; }
+  }
+
+  async function settleUndo(id, btn) {
+    const c = candById(id);
+    if (!c) return;
+    if (!window.confirm('정산 완료를 취소하고 ‘첫수업/정산대기’로 되돌릴까요?')) return;
+    if (btn) btn.disabled = true;
+    try {
+      await apiRpc('ln_admin_settle_undo', { p_lesson_no: matchState.lesson, p_candidate_id: Number(c.id) });
+      toastAdmin('정산 완료를 취소했습니다. 다시 계산·저장할 수 있습니다.');
+      await loadMatch(matchState.lesson, true);
+      const lrow = (state.lesson.all || []).filter((x) => String(x.bd_idx) === String(matchState.lesson))[0];
+      if (lrow) { lrow.bd_stage = '첫수업/정산대기'; applyLessonFilters(); }
+      syncStageSelect('첫수업/정산대기');
+    } catch (err) {
+      toastAdmin(err.message || '취소하지 못했습니다.');
+    } finally { if (btn) btn.disabled = false; }
+  }
+
+  async function advanceStage(btn) {
+    const st = matchState.st || {};
+    const cur = (st.lesson || {}).stage || '신규문의';
+    const next = nextStageOf(cur);
+    if (!next) { toastAdmin('이미 마지막 단계(완료)입니다.'); return; }
+    if (!window.confirm('진행 단계를 ‘' + stageText(cur) + '’에서 ‘' + stageText(next) + '’(으)로 바꿀까요?')) return;
+    if (btn) btn.disabled = true;
+    try {
+      await apiRpc('ln_admin_stage', { p_lesson_no: matchState.lesson, p_stage: next });
+      toastAdmin('진행 단계를 ‘' + stageText(next) + '’(으)로 바꿨습니다.');
+      await loadMatch(matchState.lesson, true);
+      const lrow = (state.lesson.all || []).filter((x) => String(x.bd_idx) === String(matchState.lesson))[0];
+      if (lrow) { lrow.bd_stage = next; applyLessonFilters(); }
+      syncStageSelect(next);
+    } catch (err) {
+      toastAdmin(err.message || '단계를 바꾸지 못했습니다.');
+    } finally { if (btn) btn.disabled = false; }
+  }
+
+  /* ---------- 📅 일정 캘린더 탭 ---------- */
+  const CAL_WD = ['일', '월', '화', '수', '목', '금', '토'];
+  const pad2 = (n) => (n < 10 ? '0' : '') + n;
+  const todayStr = () => { const d = new Date(); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); };
+  const ymToday = () => { const d = new Date(); return d.getFullYear() + '-' + pad2(d.getMonth() + 1); };
+  const dateStr = (y, m, d) => y + '-' + pad2(m) + '-' + pad2(d);
+  const wdOf = (dstr) => { const [y, m, d] = dstr.split('-').map(Number); return new Date(y, m - 1, d).getDay(); };
+  const koDate = (dstr) => { if (!dstr) return ''; const [y, m, d] = dstr.split('-').map(Number); return m + '/' + d + ' (' + CAL_WD[wdOf(dstr)] + ')'; };
+
+  function calState() {
+    if (!state.cal) state.cal = { ym: ymToday(), rows: [], view: 'month', day: '', error: '' };
+    return state.cal;
+  }
+
+  function calendarPanel() {
+    return '<div class="adm-cal-panel" id="adm-cal-panel"><div class="list-loading">일정을 불러오는 중…</div></div>';
+  }
+
+  async function loadCalendar(force) {
+    const box = document.getElementById('adm-cal-panel');
+    if (!box) return;
+    const s = calState();
+    if (s.rows.length && !force) { paintCalendar(); return; }
+    box.innerHTML = '<div class="list-loading">일정을 불러오는 중…</div>';
+    try {
+      const parts = s.ym.split('-').map(Number);
+      const y = parts[0], m = parts[1];
+      const last = new Date(y, m, 0).getDate();
+      const rows = await apiRpc('ln_admin_schedule_list', { p_from: dateStr(y, m, 1), p_to: dateStr(y, m, last) });
+      s.rows = Array.isArray(rows) ? rows : [];
+      s.error = '';
+    } catch (err) {
+      s.rows = [];
+      s.error = err.message || '일정을 불러오지 못했습니다.';
+    }
+    paintCalendar();
+  }
+
+  function eventsOn(rows, dstr) {
+    const out = [];
+    rows.forEach((r) => {
+      if (r.consult_date === dstr) out.push({ kind: 'consult', r: r });
+      if (r.first_lesson_date === dstr) out.push({ kind: 'lesson', r: r });
+    });
+    return out.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'consult' ? -1 : 1));
+  }
+
+  function calEventHtml(ev, short) {
+    const who = short ? (ev.r.student_masked || '') : (ev.r.student || ev.r.student_masked || '-');
+    const label = ev.kind === 'consult' ? '방문상담' : '첫 수업';
+    return '<button class="adm-cal-ev ' + ev.kind + '" type="button" data-admin-action="cal-open" data-id="' + esc(ev.r.lesson_no) + '" ' +
+      'title="' + esc(label + ' · ' + (ev.r.student || '') + ' · ' + (ev.r.teacher || '') + ' 선생님') + '">' +
+      '<span class="adm-cal-dot"></span>' + esc(who) + '</button>';
+  }
+
+  function paintCalendar() {
+    const box = document.getElementById('adm-cal-panel');
+    if (!box) return;
+    const s = calState();
+    const parts = s.ym.split('-').map(Number);
+    const y = parts[0], m = parts[1];
+    const today = todayStr();
+    const consultN = s.rows.filter((r) => r.consult_date && r.consult_date.slice(0, 7) === s.ym).length;
+    const lessonN = s.rows.filter((r) => r.first_lesson_date && r.first_lesson_date.slice(0, 7) === s.ym).length;
+
+    let grid = CAL_WD.map((d, i) => '<div class="adm-cal-wd' + (i === 0 ? ' sun' : i === 6 ? ' sat' : '') + '">' + d + '</div>').join('');
+    const firstWd = new Date(y, m - 1, 1).getDay();
+    const days = new Date(y, m, 0).getDate();
+    for (let i = 0; i < firstWd; i++) grid += '<div class="adm-cal-cell blank"></div>';
+    for (let d = 1; d <= days; d++) {
+      const ds = dateStr(y, m, d);
+      const evs = eventsOn(s.rows, ds);
+      const shown = evs.slice(0, 3);
+      grid += '<div class="adm-cal-cell' + (ds === today ? ' today' : '') + (s.day === ds ? ' on' : '') + (evs.length ? ' has' : '') + '" ' +
+        'role="button" tabindex="0" data-admin-action="cal-day" data-date="' + ds + '">' +
+        '<span class="adm-cal-num">' + d + '</span>' +
+        '<span class="adm-cal-evs">' + shown.map((e) => calEventHtml(e, true)).join('') +
+          (evs.length > shown.length ? '<span class="adm-cal-more">+' + (evs.length - shown.length) + '</span>' : '') + '</span>' +
+        '</div>';
+    }
+    const tail = (7 - ((firstWd + days) % 7)) % 7;
+    for (let i = 0; i < tail; i++) grid += '<div class="adm-cal-cell blank"></div>';
+
+    const dayEvents = s.day ? eventsOn(s.rows, s.day) : [];
+    const dayBox = s.day
+      ? '<div class="adm-cal-daybox">' +
+          '<div class="adm-cal-dayhead"><b>' + esc(koDate(s.day)) + '</b> <span class="adm-dim">' +
+            (dayEvents.length ? '일정 ' + dayEvents.length + '건' : '일정 없음') + '</span>' +
+            '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="cal-day-close">닫기</button></div>' +
+          (dayEvents.length
+            ? dayEvents.map((e) => '<div class="adm-cal-dayrow">' +
+                '<span class="adm-st ' + (e.kind === 'consult' ? 'adm-ref' : 'adm-done') + '">' + (e.kind === 'consult' ? '방문상담' : '첫 수업') + '</span>' +
+                '<b>' + esc(e.r.student || e.r.student_masked || '-') + '</b>' +
+                '<span class="adm-dim">' + esc(e.r.teacher || '-') + ' 선생님 · ' + esc(subjText(e.r.subject_1, e.r.kind_1)) +
+                  (e.r.sigungu ? ' · ' + esc(e.r.sigungu) : '') + '</span>' +
+                '<span class="adm-dim">' + (e.kind === 'consult' && e.r.consult_time ? esc(e.r.consult_time) : '') + '</span>' +
+                '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="cal-open" data-id="' + esc(e.r.lesson_no) + '">상세 보기</button>' +
+              '</div>').join('')
+            : '<p class="adm-dim">이 날은 등록된 일정이 없습니다.</p>') +
+        '</div>'
+      : '';
+
+    const listBox = '<div class="adm-cal-list">' +
+      '<div class="adm-cal-listrow head"><span>방문상담</span><span>첫 수업</span><span>학생</span><span>선생님</span><span>과목·지역</span><span></span></div>' +
+      (s.rows.length ? s.rows.map((r) => '<div class="adm-cal-listrow">' +
+          '<span class="adm-mono">' + esc(r.consult_date ? koDate(r.consult_date) : '-') + (r.consult_time ? ' ' + esc(r.consult_time) : '') + '</span>' +
+          '<span class="adm-mono">' + esc(r.first_lesson_date ? koDate(r.first_lesson_date) : '-') + '</span>' +
+          '<span class="adm-name">' + esc(r.student || '-') + '</span>' +
+          '<span>' + esc(r.teacher || '-') + '</span>' +
+          '<span class="adm-addr">' + esc(subjText(r.subject_1, r.kind_1)) + (r.sigungu ? ' · ' + esc(r.sigungu) : '') + '</span>' +
+          '<span><button class="btn btn-ghost btn-sm" type="button" data-admin-action="cal-open" data-id="' + esc(r.lesson_no) + '">상세</button></span>' +
+        '</div>').join('') : '<div class="adm-empty">이 달에 등록된 일정이 없습니다. 선생님이 #/respond 3단계에서 일정을 입력하거나, 레슨 상세의 [일정 입력]에서 직접 넣을 수 있습니다.</div>') +
+      '</div>';
+
+    box.innerHTML = '<div class="adm-cal-head">' +
+        '<div class="adm-cal-title">' +
+          '<button class="adm-cal-nav" type="button" data-admin-action="cal-prev" aria-label="이전 달">‹</button>' +
+          '<b>' + y + '년 ' + m + '월</b>' +
+          '<button class="adm-cal-nav" type="button" data-admin-action="cal-next" aria-label="다음 달">›</button>' +
+          '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="cal-today">이번 달</button>' +
+        '</div>' +
+        '<div class="adm-cal-actions">' +
+          '<span class="adm-cal-count">방문상담 <b>' + consultN + '</b> · 첫 수업 <b>' + lessonN + '</b></span>' +
+          '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="cal-view" data-view="' + (s.view === 'month' ? 'list' : 'month') + '">' +
+            (s.view === 'month' ? '목록 보기' : '달력 보기') + '</button>' +
+          '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="cal-refresh">새로고침</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="adm-cal-legend"><span class="adm-cal-key consult">방문상담</span><span class="adm-cal-key lesson">첫 수업</span>' +
+        '<span class="adm-dim">일정을 누르면 해당 레슨 상세로 이동합니다.</span></div>' +
+      (s.error ? '<div class="adm-empty">' + esc(s.error) + '</div>'
+        : s.view === 'month' ? '<div class="adm-cal-scroll"><div class="adm-cal">' + grid + '</div></div>' + dayBox : listBox);
+  }
+
+  function calShift(delta) {
+    const s = calState();
+    const parts = s.ym.split('-').map(Number);
+    const d = new Date(parts[0], parts[1] - 1 + delta, 1);
+    s.ym = d.getFullYear() + '-' + pad2(d.getMonth() + 1);
+    s.day = '';
+    s.rows = [];
+    loadCalendar(true);
+  }
+
+  function openLessonFromCalendar(lessonNo) {
+    const id = Number(lessonNo);
+    if (!id) return;
+    switchTab('lessons');
+    setTimeout(() => { openLesson(id); }, 220);
+  }
+
+  /* ---------- 매칭·설정 탭 ---------- */
+  function matchPanel() {
+    return '<div class="adm-match-panel" id="adm-match-panel"><div class="list-loading">설정을 불러오는 중…</div></div>';
+  }
+
+  async function loadMatchPanel() {
+    const box = document.getElementById('adm-match-panel');
+    if (!box) return;
+    try {
+      const v = await apiRpc('ln_admin_settings_get', {});
+      settingsState = v || {};
+      box.innerHTML = settingsHtml(settingsState);
+      apiGet('t_member', ['select=m_user_no', 'limit=1', 'm_lesson_yn=eq.0', 'm_subject_1=not.is.null', 'm_teacher_type=not.is.null']).then((r) => {
+        const el = document.getElementById('adm-csv-inactive-n');
+        if (el) el.textContent = ' (' + num(r.total) + '명)';
+      }).catch(() => {});
+    } catch (err) {
+      box.innerHTML = '<div class="adm-empty">' + esc(err.message || '설정을 불러오지 못했습니다.') + '</div>';
+    }
+  }
+
+  function settingsHtml(v) {
+    const rate = v.fee_rate == null ? 50 : v.fee_rate;
+    return '<div class="adm-detail card adm-settings">' +
+      '<div class="adm-detail-head"><div><span class="adm-detail-kicker">매칭 설정</span><h2>매칭 수수료 · 정산</h2>' +
+        '<p>여기 값은 선생님·학부모 링크 화면과 정산 계산에 바로 반영됩니다. 매칭 확정 시 양쪽 연락처가 공개되고, 비용은 레슨 성사 후 정산합니다(선입금 없음).</p></div></div>' +
+      '<div class="adm-edit-grid">' +
+        '<label class="adm-ef"><span>매칭 수수료율 (첫 달 레슨비의 %)</span><input class="input" id="adm-set-rate" type="number" min="0" max="100" step="5" value="' + esc(rate) + '" /></label>' +
+      '</div>' +
+      '<p class="adm-fhint">친구 추천 이벤트는 기본 수수료에서 10%p 낮춰(예: 50% → 40%) 자동 적용됩니다.</p>' +
+      '<div class="adm-edit-actions"><button class="btn btn-primary btn-sm" type="button" data-admin-action="settings-save">설정 저장</button></div>' +
+      '</div>' +
+      '<div class="adm-detail card">' +
+        '<div class="adm-detail-head"><div><span class="adm-detail-kicker">선생님 프로필 현행화</span><h2>미확인·비활성 선생님 정리</h2>' +
+          '<p>오래 활동 기록이 없는 선생님(미확인)과 공개 목록에 없는 예전 선생님 계정(<span class="adm-inactive-n">' + esc(inactiveText()) + '</span>)의 현행화 링크를 CSV로 내려 카카오톡·문자로 직접 전달하세요. 링크는 자동 발송되지 않습니다. 비활성 선생님이 링크에서 [저장하고 계속 활동하기]를 누르면 다시 공개 목록에 노출됩니다.</p></div></div>' +
+        '<div class="adm-edit-actions">' +
+          '<button class="btn btn-soft btn-sm" type="button" data-admin-action="teacher-csv" data-status="미확인">미확인 선생님 링크 CSV</button>' +
+          '<button class="btn btn-soft btn-sm" type="button" data-admin-action="teacher-csv" data-status="비활성">비활성 선생님 링크 CSV<span id="adm-csv-inactive-n"></span></button>' +
+          '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="teacher-csv" data-status="활성">활성 선생님 링크 CSV</button>' +
+          '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="teacher-csv" data-status="휴식">휴식 선생님 링크 CSV</button>' +
+        '</div>' +
+        '<p class="adm-fhint">CSV에는 선생님 이름·연락처·레슨 가능 지역·현행화 링크가 들어 있습니다. 외부에 공유하지 마세요.</p>' +
+      '</div>' +
+      '<div class="adm-detail card">' +
+        '<div class="adm-detail-head"><div><span class="adm-detail-kicker">진행 단계</span><h2>레슨 진행 파이프라인 ' + STAGES.length + '단계</h2></div></div>' +
+        '<p class="adm-content">' + STAGES.map((st, i) => (i + 1) + '. ' + esc(stageText(st))).join(' → ') + '</p>' +
+        '<p class="adm-fhint">선생님 응답(가능) → 선택대기, 매칭 확정(연락처 연결) → 방문상담 예정, 일정 입력 → 첫수업/정산대기 로 자동 전환됩니다.</p>' +
+      '</div>';
+  }
+
+  async function saveSettings(btn) {
+    /* 수수료율만 보낸다. 기존 설정값(예치금·계좌 키)은 DB에서 병합되어 그대로 남지만 화면·계산에는 쓰지 않는다. */
+    const val = {
+      fee_rate: Number((document.getElementById('adm-set-rate') || {}).value || 0),
+    };
+    if (btn) btn.disabled = true;
+    try {
+      const r = await apiRpc('ln_admin_settings_set', { p_value: val });
+      settingsState = r;
+      toastAdmin('설정을 저장했습니다.');
+      loadMatchPanel();
+    } catch (err) {
+      toastAdmin(err.message || '설정을 저장하지 못했습니다.');
+    } finally { if (btn) btn.disabled = false; }
+  }
+
+  function csvCell(v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; }
+
+  async function exportTeacherCsv(status, btn) {
+    const st = status || '미확인';
+    if (btn) btn.disabled = true;
+    try {
+      const rows = await apiRpc('ln_admin_profile_tokens', { p_status: st });
+      const list = Array.isArray(rows) ? rows : [];
+      if (!list.length) { toastAdmin('해당 상태의 선생님이 없습니다.'); return; }
+      const head = ['선생님번호', '이름', '공개표시', '연락처', '과목', '세부악기', '생년월일', '나이', '레슨가능지역', '상태', '현행화링크'];
+      const lines = [head.map(csvCell).join(',')];
+      list.forEach((t) => {
+        const b = birthOfCand(t);
+        lines.push([t.teacher_no, t.name, t.masked, t.phone, API.subjectLabel(t.subject_1), t.instrument || API.kindLabel(t.subject_1, t.kind_1), b.date, b.text, t.area, t.status, linkFor('profile-update', t.token)].map(csvCell).join(','));
+      });
+      const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const d = new Date();
+      const stamp = '' + d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
+      a.href = url; a.download = 'lessonnara_teachers_' + st + '_' + stamp + '.csv';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      toastAdmin(st + ' 선생님 ' + list.length + '명 링크 CSV를 내려받았습니다.');
+    } catch (err) {
+      toastAdmin(err.message || 'CSV를 만들지 못했습니다.');
+    } finally { if (btn) btn.disabled = false; }
+  }
+
+  /* 프로필 현행화 토큰은 한 번 받아 두고 재사용한다(복사·문자 버튼이 같은 링크를 쓴다). */
+  let profileTokenCache = {};
+  async function ensureProfileToken(teacherNo) {
+    const key = String(teacherNo);
+    if (profileTokenCache[key] && profileTokenCache[key].token) return profileTokenCache[key];
+    const t = await apiRpc('ln_admin_profile_token', { p_teacher_no: Number(teacherNo) });
+    if (t && t.token) profileTokenCache[key] = t;
+    return (t && t.token) ? t : null;
+  }
+
+  /* [본인확인 잠금 해제] — 5회 오입력으로 잠긴 현행화 링크를 바로 풀어 준다 */
+  async function unlockProfileGate(teacherNo, btn) {
+    if (btn) btn.disabled = true;
+    try {
+      await apiRpc('ln_admin_profile_unlock', { p_teacher_no: Number(teacherNo) });
+      delete profileTokenCache[String(teacherNo)];
+      toastAdmin('본인확인 잠금을 해제했습니다. 선생님이 바로 다시 시도할 수 있습니다.');
+      await openTeacher(teacherNo, { scroll: false, history: false });
+    } catch (err) {
+      toastAdmin(err.message || '잠금을 해제하지 못했습니다.');
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  /* [문구 복사] — 기본 안내형(basic) / 12월 혜택형(dec) */
+  async function copyProfileMessage(teacherNo, kind, btn) {
+    if (btn) btn.disabled = true;
+    try {
+      const t = await ensureProfileToken(teacherNo);
+      if (!t) throw new Error('현행화 링크를 만들지 못했습니다.');
+      const label = kind === 'dec' ? '12월 혜택형' : '기본 안내형';
+      copyText(profileUpdateText(t, kind), '현행화 ' + label + ' 문구+링크를 복사했습니다. 카카오톡·문자에 붙여넣어 보내 주세요.');
+    } catch (err) {
+      toastAdmin(err.message || '현행화 문구를 만들지 못했습니다.');
+    } finally { if (btn) btn.disabled = false; }
+  }
+
+  /* [문자 보내기] — 토큰을 먼저 받아 본문을 채운 뒤 문자앱을 연다 */
+  async function smsProfileMessage(teacherNo, kind, btn) {
+    if (btn) btn.disabled = true;
+    try {
+      const t = await ensureProfileToken(teacherNo);
+      if (!t) throw new Error('현행화 링크를 만들지 못했습니다.');
+      openSms(t.phone, profileUpdateText(t, kind), '선생님');
+    } catch (err) {
+      toastAdmin(err.message || '문자를 열지 못했습니다.');
+    } finally { if (btn) btn.disabled = false; }
+  }
+
+  async function copyVerifyRequest(teacherNo, btn) {
+    if (btn) btn.disabled = true;
+    try {
+      const t = await ensureProfileToken(teacherNo);
+      if (!t || !t.token) throw new Error('현행화 링크를 만들지 못했습니다.');
+      copyText(verifyRequestText(t), '인증 요청 문구+링크를 복사했습니다. 카카오톡·문자에 붙여넣어 보내 주세요.');
+    } catch (err) {
+      toastAdmin(err.message || '인증 요청 문구를 만들지 못했습니다.');
+    } finally { if (btn) btn.disabled = false; }
+  }
+
+  async function smsVerifyRequest(teacherNo, btn) {
+    if (btn) btn.disabled = true;
+    try {
+      const t = await ensureProfileToken(teacherNo);
+      if (!t || !t.token) throw new Error('현행화 링크를 만들지 못했습니다.');
+      openSms(t.phone, verifyRequestText(t), '선생님');
+    } catch (err) {
+      toastAdmin(err.message || '문자를 열지 못했습니다.');
+    } finally { if (btn) btn.disabled = false; }
+  }
+
+  async function setTeacherStatus(teacherNo, btn) {
+    const el = document.getElementById('adm-t-status');
+    const val = el ? el.value : '';
+    if (!val) return;
+    if (btn) btn.disabled = true;
+    try {
+      await apiRpc('ln_admin_teacher_status', { p_teacher_no: Number(teacherNo), p_status: val });
+      toastAdmin('선생님 상태를 ‘' + val + '’(으)로 저장했습니다.');
+      await loadTeachers(true);
+      openTeacher(teacherNo, { history: false });
+    } catch (err) {
+      toastAdmin(err.message || '상태를 저장하지 못했습니다.');
+    } finally { if (btn) btn.disabled = false; }
+  }
+
+  /* ================= 월 매출 (2026-12-06) =================
+     성사된 매칭 1건 = 매출 1건.
+       · 총 레슨비 = 첫 달 레슨비(monthly_fee) 합계
+       · 레슨나라 입금액 = fee_remaining(선생님 → 레슨나라) 합계
+       · 입금 완료 = fee_settled_at 있음 / 정산 대기 = 그 밖
+     월 귀속은 DB(ln_admin_sales_month)에서 정산 완료일(없으면 매칭 확정일)로 정합니다. */
+  function kstNowMonth() {
+    const t = kstToday();
+    return { year: t.y, month: t.m };
+  }
+  function monthKey(y, m) { return y + '-' + ('0' + m).slice(-2); }
+  function monthLabel(y, m) { return y + '년 ' + m + '월'; }
+  function shiftMonth(y, m, delta) {
+    const d = new Date(y, m - 1 + delta, 1);
+    return { year: d.getFullYear(), month: d.getMonth() + 1 };
+  }
+  function monthOptionsHtml(sel) {
+    const now = kstNowMonth();
+    const out = [];
+    let y = now.year, m = now.month;
+    for (let i = 0; i < 24; i++) {
+      out.push(optionHtml(monthKey(y, m), monthLabel(y, m), sel));
+      const prev = shiftMonth(y, m, -1);
+      y = prev.year; m = prev.month;
+    }
+    /* 자료가 있는 달이 더 앞서 있어도 고를 수 있게 */
+    const extra = shiftMonth(now.year, now.month, 1);
+    if (monthKey(extra.year, extra.month) === sel) out.unshift(optionHtml(monthKey(extra.year, extra.month), monthLabel(extra.year, extra.month), sel));
+    if (!out.some((x) => x.indexOf('value="' + sel + '"') >= 0)) {
+      out.push(optionHtml(sel, monthLabel(Number(sel.slice(0, 4)), Number(sel.slice(5, 7))), sel));
+    }
+    return out.join('');
+  }
+  function salesIfNeeded() {
+    if (!state.sales) {
+      const now = kstNowMonth();
+      state.sales = { year: now.year, month: now.month, includeExcluded: false, data: null, loading: false, error: '' };
+    }
+    return state.sales;
+  }
+  function money(v) { const n = Number(v || 0); return num(n) + '원'; }
+  function salesRegion(addr) {
+    const toks = String(addr || '').trim().split(/\s+/);
+    for (let i = 0; i < toks.length; i++) {
+      if (/(시|군|구)$/.test(toks[i]) && toks[i].length <= 8) return toks[i];
+    }
+    return toks[0] || '';
+  }
+  function salesInstrument(r) {
+    const names = API.parseNames(r.etc_data);
+    return names.subject_name1 || API.instrumentLabel(r.subject_1, r.subject_kind_1) || '과목 미기재';
+  }
+
+  function salesPanel() {
+    const s = salesIfNeeded();
+    return '<div class="adm-filter-card">' +
+      '<div class="adm-sales-nav">' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="sales-prev" aria-label="이전 달">‹ 이전 달</button>' +
+        '<select class="input adm-select adm-sales-monthsel" id="adm-sales-month" aria-label="조회 월">' + monthOptionsHtml(monthKey(s.year, s.month)) + '</select>' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-admin-action="sales-next" aria-label="다음 달">다음 달 ›</button>' +
+        '<label class="adm-check"><input type="checkbox" id="adm-sales-incl"' + (s.includeExcluded ? ' checked' : '') + ' /> <span>제외한 건도 보기</span></label>' +
+        '<button class="btn btn-soft btn-sm" type="button" data-admin-action="sales-refresh">↻ 새로고침</button>' +
+      '</div>' +
+      '<p class="adm-fhint" style="margin:8px 0 0">정산 완료일(아직 입금 전이면 매칭 확정일) 기준 월별 매출입니다. 레슨 신청·매칭 데이터는 지우지 않고, [×] 는 이 달 매출 집계에서만 뺍니다.<br />표의 <b>정산 상태</b> 배지를 누르면 <b>정산 대기 ↔ 입금 완료</b>로 바로 바뀌고(잘못 눌렀으면 다시 눌러 되돌림), 위 합계도 함께 다시 계산됩니다.</p>' +
+    '</div>' +
+      '<div class="adm-summary adm-sales-sum" id="adm-sales-sum">' +
+        salesCard('총 레슨비', 'tuition', '성사된 레슨의 첫 달 레슨비 합계') +
+        salesCard('레슨나라 입금액', 'net', '수수료 − 12월 학부모 지원금') +
+        salesCard('입금 완료', 'settled', '정산까지 끝난 건') +
+        salesCard('정산 대기', 'pending', '성사 후 정산 전') +
+      '</div>' +
+      '<p class="adm-note">성사 <b id="adm-sales-count">–</b>건 <span class="adm-dim" id="adm-sales-sub"></span></p>' +
+      '<div class="adm-list" id="adm-sales-list"><div class="list-loading">불러오는 중…</div></div>';
+  }
+  function salesCard(label, key, hint) {
+    return '<div class="adm-card"><span class="adm-card-label">' + esc(label) + '</span>' +
+      '<b class="adm-card-value" id="adm-sales-' + key + '">–</b>' +
+      '<span class="adm-card-hint" id="adm-sales-' + key + '-hint">' + esc(hint) + '</span></div>';
+  }
+
+  async function loadSales(force) {
+    const s = salesIfNeeded();
+    const list = document.getElementById('adm-sales-list');
+    if (!list) return;
+    if (s.data && !force) { paintSales(); return; }
+    s.loading = true;
+    s.error = '';
+    list.innerHTML = '<div class="list-loading">불러오는 중…</div>';
+    try {
+      const out = await apiRpc('ln_admin_sales_month', {
+        p_year: s.year, p_month: s.month, p_include_excluded: !!s.includeExcluded,
+      });
+      s.data = out || null;
+      if (s.data && s.data.year && s.data.month) { s.year = Number(s.data.year); s.month = Number(s.data.month); }
+      paintSales();
+    } catch (err) {
+      list.innerHTML = '<div class="adm-empty">' + esc(err.message || '매출을 불러오지 못했습니다.') + '</div>';
+    } finally { s.loading = false; }
+  }
+
+  /* 정산 상태 셀 — 표 안에서 바로 토글한다.
+     · 제외 행·정산 금액이 없는 ‘계산 전’ 행은 누를 수 없는 배지로 둔다(실수 토글 방지).
+     · 눌린 버튼은 data-settled 로 현재 상태를 들고 있어 ‘다시 누르면 되돌리기’가 된다. */
+  function salesSettleable(r) {
+    return !r.excluded && !!r.calculated && Number(r.tuition || 0) > 0;
+  }
+  function salesStatusCell(r) {
+    if (r.excluded) {
+      return '<span class="adm-st adm-mute">제외</span>' + (r.exclude_reason
+        ? '<span class="adm-dim" style="display:block;font-size:11px">' + esc(r.exclude_reason) + '</span>' : '');
+    }
+    if (!salesSettleable(r)) {
+      return '<span class="adm-st adm-mute" title="정산 계산기에서 첫 달 레슨비와 수수료를 먼저 저장하면 바로 바꿀 수 있습니다">계산 전</span>';
+    }
+    const settled = !!r.settled;
+    const label = settled ? '입금 완료' : '정산 대기';
+    const next = settled ? '정산 대기' : '입금 완료';
+    return '<button class="adm-st ' + (settled ? 'adm-done' : 'adm-wait') + ' adm-settle-toggle" type="button"' +
+      ' data-admin-action="sales-settle" data-id="' + esc(r.candidate_id) + '" data-lesson="' + esc(r.lesson_no) + '"' +
+      ' data-settled="' + (settled ? '1' : '0') + '" aria-pressed="' + (settled ? 'true' : 'false') + '"' +
+      ' aria-label="#' + esc(r.lesson_no) + ' 정산 상태 ' + label + ' — 누르면 ' + next + '(으)로 바꿉니다"' +
+      ' title="누르면 ' + next + '(으)로 바꿉니다">' + label +
+      '<span class="adm-settle-swap" aria-hidden="true">⇄</span></button>' +
+      (settled && r.settled_at
+        ? '<span class="adm-dim" style="display:block;font-size:11px">' + esc(r.settled_at) + '</span>'
+        : '<span class="adm-dim adm-settle-hint" style="display:block;font-size:11px">누르면 입금 완료</span>');
+  }
+
+  function paintSales() {
+    const s = salesIfNeeded();
+    const list = document.getElementById('adm-sales-list');
+    if (!list) return;
+    const msel = document.getElementById('adm-sales-month');
+    if (msel) {
+      const k = monthKey(s.year, s.month);
+      if ([].slice.call(msel.options).every(function (o) { return o.value !== k; })) {
+        msel.innerHTML = monthOptionsHtml(k);
+      }
+      msel.value = k;
+    }
+    const d = s.data || {};
+    const t = d.totals || {};
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    set('adm-sales-tuition', money(t.tuition_sum));
+    set('adm-sales-tuition-hint', '성사 ' + num(t.lesson_count) + '건 · 첫 달 레슨비 합계');
+    set('adm-sales-net', money(t.net_sum));
+    set('adm-sales-net-hint', '선생님 → 레슨나라 입금 합계');
+    set('adm-sales-settled', num(t.settled_count) + '건');
+    set('adm-sales-settled-hint', money(t.settled_amount) + ' 입금');
+    set('adm-sales-pending', num(t.pending_count) + '건');
+    set('adm-sales-pending-hint', money(t.pending_amount) + ' 정산 전');
+    const cnt = document.getElementById('adm-sales-count');
+    if (cnt) cnt.textContent = num(t.lesson_count);
+    const sub = document.getElementById('adm-sales-sub');
+    if (sub) {
+      const bits = [];
+      if (s.includeExcluded) bits.push('표시 ' + num((d.rows || []).length) + '건(제외 포함)');
+      if (t.uncalculated_count) bits.push('정산 계산 전 ' + num(t.uncalculated_count) + '건');
+      if (t.excluded_count) bits.push('집계 제외 ' + num(t.excluded_count) + '건');
+      sub.textContent = bits.length ? '· ' + bits.join(' · ') : '';
+    }
+    const rows = d.rows || [];
+    if (!rows.length) {
+      list.innerHTML = '<div class="adm-empty">이 달 매출로 잡히는 성사 건이 없습니다.' +
+        (s.includeExcluded ? '' : ' (제외한 건은 ‘제외한 건도 보기’로 확인할 수 있습니다.)') + '</div>';
+      return;
+    }
+    list.innerHTML = '<div class="adm-row adm-row-head adm-row-sales">' +
+        '<span>신청번호</span><span>학부모 · 지역</span><span>악기</span><span>선생님</span>' +
+        '<span>총 레슨비</span><span>레슨나라 입금액</span><span>정산 상태</span><span>제외</span>' +
+      '</div>' + rows.map((r) => {
+      const status = salesStatusCell(r);
+      return '<div class="adm-row adm-row-sales' + (r.excluded ? ' is-excluded' : '') + '">' +
+        '<span class="adm-mono">#' + esc(r.lesson_no) + '</span>' +
+        '<span class="adm-cell2"><b>' + esc(dash(r.parent)) + '</b><span>' + esc(salesRegion(r.addr) || '-') + '</span></span>' +
+        '<span>' + esc(salesInstrument(r)) + '</span>' +
+        '<span>' + esc(dash(r.teacher_name)) + (r.teacher_no ? ' <span class="adm-dim" style="font-size:11px">#' + esc(r.teacher_no) + '</span>' : '') + '</span>' +
+        '<span class="adm-mono">' + money(r.tuition) + '</span>' +
+        '<span class="adm-mono"><b>' + money(r.net) + '</b></span>' +
+        '<span>' + status + '</span>' +
+        '<span class="adm-rowselcell">' + (r.excluded
+          ? '<button class="btn btn-ghost btn-sm adm-approve" type="button" data-admin-action="sales-restore" data-id="' + esc(r.candidate_id) + '" data-lesson="' + esc(r.lesson_no) + '">되살리기</button>'
+          : '<button class="btn btn-ghost btn-sm adm-approve adm-danger" type="button" data-admin-action="sales-exclude" data-id="' + esc(r.candidate_id) + '" data-lesson="' + esc(r.lesson_no) + '" aria-label="#' + esc(r.lesson_no) + ' 매출 집계에서 제외">× 제외</button>') +
+        '</span></div>';
+    }).join('');
+  }
+
+  async function setSalesExcluded(lessonNo, candidateId, exclude, btn) {
+    if (btn) btn.disabled = true;
+    try {
+      await apiRpc('ln_admin_sales_exclude', {
+        p_lesson_no: Number(lessonNo),
+        p_candidate_id: candidateId ? Number(candidateId) : null,
+        p_exclude: !!exclude,
+        p_note: exclude ? '관리자 제외' : null,
+      });
+      toastAdmin(exclude ? '이 달 매출 집계에서 제외했습니다. (레슨 신청은 그대로)' : '매출 집계에 다시 넣었습니다.');
+      await loadSales(true);
+    } catch (err) {
+      toastAdmin(err.message || '적용하지 못했습니다.');
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  /* 표 안 정산 상태 토글 — 실수해도 다시 눌러 되돌린다.
+     · 정산 대기 → 입금 완료: ln_admin_settle_done (오늘 날짜가 정산 완료일로 기록)
+     · 입금 완료 → 정산 대기: ln_admin_settle_undo
+     · 바꾼 뒤에는 이 달 매출(합계 카드 + 목록)을 그대로 다시 불러와 즉시 반영한다. */
+  async function toggleSalesSettled(lessonNo, candidateId, wasSettled, btn) {
+    if (btn) btn.disabled = true;
+    const s = salesIfNeeded();
+    try {
+      if (wasSettled) {
+        await apiRpc('ln_admin_settle_undo', {
+          p_lesson_no: Number(lessonNo),
+          p_candidate_id: candidateId ? Number(candidateId) : null,
+        });
+      } else {
+        await apiRpc('ln_admin_settle_done', {
+          p_lesson_no: Number(lessonNo),
+          p_candidate_id: candidateId ? Number(candidateId) : null,
+          p_note: null,
+        });
+      }
+      /* 레슨 신청 관리 탭에 이미 불러 둔 행이 있으면 진행 단계도 같이 맞춰 둔다 */
+      const lrow = (state.lesson.all || []).filter((x) => String(x.bd_idx) === String(lessonNo))[0];
+      if (lrow) { lrow.bd_stage = wasSettled ? '첫수업/정산대기' : '완료'; applyLessonFilters(); }
+      await loadSales(true);
+      const d = s.data || {};
+      const rows = d.rows || [];
+      const stillHere = rows.some((r) => String(r.candidate_id) === String(candidateId) && !r.excluded);
+      const now = kstNowMonth();
+      if (wasSettled) {
+        toastAdmin(stillHere
+          ? '정산 대기로 되돌렸습니다. 다시 누르면 입금 완료로 바뀝니다.'
+          : '정산 대기로 되돌렸습니다. 매출이 매칭 확정한 달로 돌아가 이 달 목록에서는 빠졌습니다.');
+      } else {
+        toastAdmin(stillHere
+          ? '입금 완료로 바꿨습니다. 다시 누르면 정산 대기로 되돌릴 수 있습니다.'
+          : '입금 완료로 바꿨습니다. 정산 완료일 기준으로 ' + monthLabel(now.year, now.month) + ' 매출로 옮겨졌습니다.');
+      }
+    } catch (err) {
+      toastAdmin(err.message || '정산 상태를 바꾸지 못했습니다.');
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  /* ---------- events ---------- */
+  function current(kind) { return state[kind]; }
+
+  document.addEventListener('submit', (e) => {
+    const editForm = e.target.closest('#adm-lesson-edit-form');
+    if (editForm) {
+      e.preventDefault();
+      saveLessonEdit(editForm, document.getElementById('adm-edit-save'));
+      return;
+    }
+    const form = e.target.closest('#adm-login-form');
+    if (!form) return;
+    e.preventDefault();
+    const email = (form.querySelector('#adm-email').value || '').trim();
+    const pw = form.querySelector('#adm-pw').value || '';
+    /* ‘아이디 저장’ 체크 시에만 이메일을 남긴다(비밀번호는 저장하지 않음) */
+    state.loginEmail = email;
+    const saveEl = form.querySelector('#adm-save-id');
+    setSavedEmail(saveEl && saveEl.checked ? email : '');
+    const btn = form.querySelector('#adm-login-btn');
+    if (btn) { btn.disabled = true; btn.textContent = '로그인 중…'; }
+    state.error = '';
+    login(email, pw).then(() => {
+      renderRoot();
+      toastAdmin('관리자로 로그인했습니다.');
+    }).catch((err) => {
+      state.error = err.message || '로그인에 실패했습니다.';
+      const box = document.getElementById('admin-root');
+      if (box) box.innerHTML = loginHtml();
+    });
+  });
+
+  const T_FILTER_IDS = {
+    'adm-t-statusf': 'status',
+    'adm-t-sex': 'sex', 'adm-t-subject': 'subject', 'adm-t-kind': 'kind', 'adm-t-sido': 'sido',
+    'adm-t-sigungu': 'sigungu', 'adm-t-verified': 'verified', 'adm-t-prof': 'prof', 'adm-t-career': 'career',
+    'adm-t-edu': 'edu', 'adm-t-target': 'target',
+  };
+  const L_FILTER_IDS = {
+    'adm-l-sex': 'sex', 'adm-l-subject': 'subject', 'adm-l-kind': 'kind', 'adm-l-sido': 'sido', 'adm-l-sigungu': 'sigungu',
+  };
+  function refreshKind(kind) {
+    const el = document.getElementById(kind === 'teacher' ? 'adm-t-kind' : 'adm-l-kind');
+    if (!el) return;
+    el.innerHTML = kindOptionsInner(state[kind].subject, state[kind].kind);
+    el.value = state[kind].kind || '';
+  }
+  function refreshSigungu(kind) {
+    const el = document.getElementById(kind === 'teacher' ? 'adm-t-sigungu' : 'adm-l-sigungu');
+    if (!el) return;
+    el.innerHTML = sigunguOptionsInner(kind);
+    el.disabled = !state[kind].sido;
+    el.value = state[kind].sigungu || '';
+  }
+
+  document.addEventListener('change', (e) => {
+    const el = e.target;
+    if (el.id === 'adm-save-id') {
+      if (!el.checked) setSavedEmail('');
+      else {
+        const em = ((document.getElementById('adm-email') || {}).value || '').trim();
+        if (em) setSavedEmail(em);
+      }
+      return;
+    }
+    if (el.id === 'adm-settle-event' || el.id === 'adm-settle-rate') {
+      readSettle(); paintSettle(); return;
+    }
+    if (el.id === 'adm-e-subject1' || el.id === 'adm-e-subject2') {      const n = el.id === 'adm-e-subject1' ? '1' : '2';
+      const box = document.getElementById('adm-e-kind' + n);
+      if (box) {
+        /* 과목을 바꾸면 이전 악기 코드는 다른 악기로 잘못 매칭될 수 있어 비웁니다. */
+        box.innerHTML = editKindOptions(el.value, '');
+        box.disabled = !Number(el.value);
+        box.value = '';
+      }
+      return;
+    }
+    if (el.id === 'adm-lesson-status') {
+      state.lesson.status = el.value;
+      applyLessonFilters(true);
+      return;
+    }
+    if (L_FILTER_IDS[el.id]) {
+      const s = state.lesson;
+      s[L_FILTER_IDS[el.id]] = el.value;
+      if (el.id === 'adm-l-sido') { s.sigungu = ''; refreshSigungu('lesson'); }
+      if (el.id === 'adm-l-subject') { s.kind = ''; refreshKind('lesson'); }
+      applyLessonFilters(true);
+      return;
+    }
+    if (el.id === 'adm-te-subject') {
+      const box = document.getElementById('adm-te-kind');
+      if (box) { box.innerHTML = editKindOptions(el.value, ''); box.value = ''; }
+      return;
+    }
+    if (el.id === 'adm-te-byear' || el.id === 'adm-te-bmonth') {
+      const y = birthNum((document.getElementById('adm-te-byear') || {}).value);
+      const m = birthNum((document.getElementById('adm-te-bmonth') || {}).value);
+      const dEl = document.getElementById('adm-te-bday');
+      if (dEl) {
+        const cur = birthNum(dEl.value);
+        const max = m ? new Date(y || 2000, m, 0).getDate() : 31;
+        dEl.innerHTML = dayOptionsHtml(max, cur && cur <= max ? cur : 0);
+      }
+      return;
+    }
+    if (T_FILTER_IDS[el.id]) {
+      const s = state.teacher;
+      s[T_FILTER_IDS[el.id]] = el.value;
+      if (el.id === 'adm-t-sido') { s.sigungu = ''; refreshSigungu('teacher'); }
+      if (el.id === 'adm-t-subject') { s.kind = ''; refreshKind('teacher'); }
+      applyTeacherFilters(true);
+      return;
+    }
+    if (el.id === 'adm-t-broad') {
+      state.teacher.includeBroad = !!el.checked;
+      applyTeacherFilters(true);
+      return;
+    }
+    if (el.id === 'adm-sales-month') {
+      const s = salesIfNeeded();
+      const bits = String(el.value || '').split('-');
+      if (bits.length === 2) { s.year = Number(bits[0]); s.month = Number(bits[1]); s.data = null; loadSales(true); }
+      return;
+    }
+    if (el.id === 'adm-sales-incl') {
+      const s = salesIfNeeded();
+      s.includeExcluded = !!el.checked;
+      s.data = null;
+      loadSales(true);
+      return;
+    }
+    if (el.dataset && el.dataset.adminAction === 'status-set') {
+      const id = el.dataset.id;
+      const val = el.value;
+      const prev = (state.lesson.all || []).find((x) => String(x.bd_idx) === String(id));
+      const before = prev ? statusOf(prev) : '';
+      el.disabled = true;
+      apiRpc('ln_admin_stage', { p_lesson_no: Number(id), p_stage: val }).then(() => {
+        const isDetail = el.id === 'adm-status-select';
+        const hint = isDetail ? document.getElementById('adm-status-hint') : null;
+        if (hint) hint.textContent = '저장됨 · ' + new Date().toLocaleTimeString('ko-KR');
+        toastAdmin('진행 단계를 "' + stageText(val) + '"(으)로 저장했습니다.');
+        (state.lesson.all || []).forEach((x) => {
+          if (String(x.bd_idx) === String(id)) { x.bd_stage = val; x.bd_etc = (val === '신규문의' ? '대기' : val === '완료' ? '연결완료' : '상담중'); }
+        });
+        /* 목록에서 바꾼 경우, 같은 건의 상세 화면 셀렉트도 같은 값으로 맞춘다 */
+        const detailSel = document.getElementById('adm-status-select');
+        if (detailSel && !isDetail && detailSel.dataset.id === String(id)) detailSel.value = val;
+        applyLessonFilters();
+        paintCounts();
+      }).catch((err) => {
+        /* 저장을 못 하면 셀렉트를 원래 값으로 되돌린다 */
+        if (before) el.value = before;
+        toastAdmin(err.message || '단계를 저장하지 못했습니다.');
+      }).finally(() => { el.disabled = false; });
+    }
+  });
+
+  let dongTimer = null;
+  document.addEventListener('input', (e) => {
+    if (e.target.id === 'adm-settle-fee' || e.target.id === 'adm-settle-support') {
+      readSettle(); paintSettle(); return;
+    }
+    if (e.target.id !== 'adm-t-dong') return;
+    const v = e.target.value;
+    clearTimeout(dongTimer);
+    dongTimer = setTimeout(() => { state.teacher.dong = v; applyTeacherFilters(true); }, 250);
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    const el = e.target;
+    if (el.id === 'adm-lesson-q') { e.preventDefault(); state.lesson.q = el.value; applyLessonFilters(true); }
+    else if (el.id === 'adm-teacher-q') { e.preventDefault(); state.teacher.q = el.value; applyTeacherFilters(true); }
+    else if (el.id === 'adm-t-dong') { e.preventDefault(); clearTimeout(dongTimer); state.teacher.dong = el.value; applyTeacherFilters(true); }
+    else if (el.id === 'adm-member-q') { e.preventDefault(); state.member.q = el.value; state.member.page = 1; switchTab('members'); }
+  });
+
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-admin-action]');
+    if (!el) return;
+    const action = el.dataset.adminAction;
+    switch (action) {
+      case 'tab':
+        switchTab(el.dataset.tab);
+        break;
+      case 'logout':
+        session = null;
+        clearSession();
+        renderRoot();
+        toastAdmin('로그아웃되었습니다.');
+        break;
+      case 'pwd-open': {
+        const box = document.getElementById('adm-pwd');
+        if (box) { box.innerHTML = pwdHtml(); box.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+        break;
+      }
+      case 'pwd-close': {
+        const box = document.getElementById('adm-pwd');
+        if (box) box.innerHTML = '';
+        break;
+      }
+      case 'pwd-save': {
+        const p1 = (document.getElementById('adm-pw1') || {}).value || '';
+        const p2 = (document.getElementById('adm-pw2') || {}).value || '';
+        changePassword(p1, p2).then(() => {
+          toastAdmin('비밀번호를 변경했습니다.');
+          const box = document.getElementById('adm-pwd');
+          if (box) box.innerHTML = '';
+        }).catch((err) => toastAdmin(err.message || '변경하지 못했습니다.'));
+        break;
+      }
+      /* 공지사항 (2026-12-13) */
+      case 'notice-view':
+        openAdminNotice(el.dataset.id);
+        break;
+      case 'notice-close':
+        /* 쌓아 둔 히스토리 항목을 되돌려 닫는다 — 뒤로가기 한 번에 목록으로 */
+        if (detailHist && detailHist.kind === 'notice') {
+          try { window.history.back(); break; } catch (e) { /* 히스토리를 못 쓰면 아래에서 직접 닫는다 */ }
+        }
+        closeAdminNotice();
+        break;
+      case 'notice-new':
+        openNoticeForm(null);
+        break;
+      case 'notice-edit':
+        openNoticeForm(el.dataset.id);
+        break;
+      case 'notice-cancel':
+        closeNoticeForm();
+        break;
+      case 'notice-save':
+        saveNotice(el);
+        break;
+      case 'notice-delete':
+        deleteNotice(el.dataset.id, el);
+        break;
+      case 'notice-publish':
+        toggleNoticePublish(el.dataset.id, el.dataset.on !== '1', el);
+        break;
+      case 'notice-reload':
+        loadAdminNotices();
+        break;
+      case 'adm-lesson-search':
+        state.lesson.q = (document.getElementById('adm-lesson-q') || {}).value || '';
+        applyLessonFilters(true);
+        break;
+      case 'adm-lesson-reset': {
+        const keep = state.lesson.all;
+        state.lesson = blankLesson();
+        state.lesson.all = keep;
+        switchTab('lessons');
+        break;
+      }
+      /* 상단 ‘대기 중’ 카드 → 레슨 신청 관리 탭에서 신규문의(대기) 건만 */
+      case 'tab-pending': {
+        const keep = state.lesson.all;
+        state.lesson = blankLesson();
+        state.lesson.all = keep;
+        state.lesson.status = '신규문의';
+        switchTab('lessons');
+        const bar = document.getElementById('adm-lesson-activebar');
+        if (bar) bar.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        break;
+      }
+      /* 상단 ‘서류 검토 대기’ 카드 → 선생님 관리 탭에서 전공 인증 ‘검토 대기’만 */
+      case 'tab-verify-queue': {
+        const keep = state.teacher.all;
+        state.teacher = blankTeacher(keep);
+        state.teacher.verified = 'queue';
+        switchTab('teachers');
+        const box = document.getElementById('adm-verify-queue');
+        if (box) box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        break;
+      }
+      /* ‘검토 대기’ 안내바의 전체 보기 → 인증 필터만 해제 */
+      case 'adm-teacher-clearbar': {
+        state.teacher.verified = '';
+        const sel = document.getElementById('adm-t-verified');
+        if (sel) sel.value = '';
+        applyTeacherFilters(true);
+        break;
+      }
+      /* ✓ 인증 요청 카톡 문구 복사 목록 페이지 이동 (2026-12-13) */
+      case 'verify-req-page': {
+        const n = Number(el.dataset.page) || 1;
+        const box = document.getElementById('adm-verify-req');
+        const open = !!(box && box.querySelector('details[open]'));
+        verifyReqPage = n;
+        paintVerifyReq();
+        /* 페이지를 넘겨도 펼친 상태 유지 + 같은 위치에서 보이게 */
+        const box2 = document.getElementById('adm-verify-req');
+        const det = box2 && box2.querySelector('details');
+        if (det && open) det.open = true;
+        if (det) { det.scrollIntoView({ block: 'nearest' }); }
+        break;
+      }
+      /* 현행화 안내바의 해제 → 현행화 필터만 해제(정렬도 기본으로 돌아간다) */
+      case 'adm-teacher-clearprof': {
+        state.teacher.prof = '';
+        const sel = document.getElementById('adm-t-prof');
+        if (sel) sel.value = '';
+        applyTeacherFilters(true);
+        break;
+      }
+      case 'verify-approve': approveVerifyDoc(el.dataset.id, el); break;
+      /* ── 월 매출 ── */
+      case 'sales-prev': {
+        const s = salesIfNeeded();
+        const p = shiftMonth(s.year, s.month, -1);
+        s.year = p.year; s.month = p.month; s.data = null;
+        loadSales(true);
+        break;
+      }
+      case 'sales-next': {
+        const s = salesIfNeeded();
+        const p = shiftMonth(s.year, s.month, 1);
+        s.year = p.year; s.month = p.month; s.data = null;
+        loadSales(true);
+        break;
+      }
+      case 'sales-refresh': loadSales(true); toastAdmin('매출을 새로 불러왔습니다.'); break;
+      case 'sales-exclude': setSalesExcluded(el.dataset.lesson, el.dataset.id, true, el); break;
+      case 'sales-restore': setSalesExcluded(el.dataset.lesson, el.dataset.id, false, el); break;
+      case 'sales-settle': toggleSalesSettled(el.dataset.lesson, el.dataset.id, el.dataset.settled === '1', el); break;
+      /* 활성 필터 안내의 ‘전체 보기’ → 상태 필터만 해제 */
+      case 'adm-lesson-clearbar': {
+        state.lesson.status = '';
+        const sel = document.getElementById('adm-lesson-status');
+        if (sel) sel.value = '';
+        applyLessonFilters(true);
+        break;
+      }
+      case 'adm-teacher-search': {
+        const dEl = document.getElementById('adm-t-dong');
+        state.teacher.q = (document.getElementById('adm-teacher-q') || {}).value || '';
+        if (dEl) state.teacher.dong = dEl.value;
+        applyTeacherFilters(true);
+        break;
+      }
+      case 'adm-teacher-reset':
+        state.teacher = blankTeacher(state.teacher.all);
+        switchTab('teachers');
+        break;
+      case 'adm-member-search':
+        state.member.q = (document.getElementById('adm-member-q') || {}).value || '';
+        state.member.page = 1;
+        switchTab('members');
+        break;
+      case 'adm-member-reset':
+        state.member = { q: '', page: 1, rows: [], total: 0, open: null, loading: false };
+        switchTab('members');
+        break;
+      case 'page': {
+        const kind = el.dataset.kind;
+        const page = Number(el.dataset.page) || 1;
+        if (page < 1) return;
+        current(kind).page = page;
+        if (kind === 'lesson') loadLessons();
+        else if (kind === 'teacher') loadTeachers();
+        else loadMembers();
+        break;
+      }
+      case 'lesson-open': openLesson(el.dataset.id); break;
+      case 'lesson-act': toggleLessonAct(el.dataset.id, el); break;
+      case 'lesson-edit': startLessonEdit(el.dataset.id); break;
+      case 'lesson-edit-cancel': cancelLessonEdit(); break;
+      case 'lesson-hide': toggleLessonHidden(el.dataset.id, el.dataset.next, el); break;
+      case 'lesson-delete-ask': askDeleteLesson(el.dataset.id); break;
+      case 'lesson-delete-row': askDeleteLessonRow(el.dataset.id, el); break;
+      case 'lesson-delete-ok': deleteLesson(el.dataset.id, el); break;
+      case 'lesson-delete-cancel': {
+        const box = document.getElementById('adm-delete-confirm');
+        if (box) box.innerHTML = '';
+        break;
+      }
+      case 'teacher-open': openTeacher(el.dataset.id); break;
+      case 'teacher-doc-open': openTeacher(el.dataset.id, { focus: el.dataset.focus || '' }); break;
+      case 'teacher-edit': startTeacherEdit(el.dataset.id); break;
+      case 'teacher-edit-cancel': openTeacher(el.dataset.id, { scroll: false, history: false }); break;
+      case 'teacher-edit-save': saveTeacherEdit(el.dataset.id, el); break;
+      case 'teacher-edit-day': toggleEditDay(el); break;
+      case 'teacher-edit-extra': toggleEditExtra(el); break;
+      case 'adm-teacher-refresh':
+        loadTeachers(true);
+        paintCounts();
+        toastAdmin('선생님 목록을 새로 불러왔습니다.');
+        break;
+      case 'teacher-hide': toggleTeacherVisibility(el.dataset.id, el.dataset.visible, el); break;
+      case 'teacher-delete-ask': askDeleteTeacher(el.dataset.id); break;
+      case 'teacher-delete-ok': deleteTeacher(el.dataset.id, el.dataset.purge === 'true', el); break;
+      case 'teacher-delete-cancel': {
+        const box = document.getElementById('adm-teacher-delete-confirm');
+        if (box) box.innerHTML = '';
+        break;
+      }
+      case 'member-open': openMember(el.dataset.id); break;
+      case 'detail-close': {
+        const kind = DETAIL_FOR_TAB[el.dataset.tab] || 'lesson';
+        /* 쌓아 둔 히스토리 항목을 되돌려 소비한다 — 뒤로가기를 누를 때 목록으로 한 번에 돌아가도록 */
+        if (detailHist && detailHist.kind === kind) {
+          try { window.history.back(); break; } catch (e) { /* 히스토리를 쓸 수 없으면 아래에서 직접 닫는다 */ }
+        }
+        clearDetailBox(kind);
+        break;
+      }
+      case 'verify-toggle':
+        toggleVerify(el.dataset.id, el.dataset.next, el);
+        break;
+      case 'match-recommend':
+        openRecommend(el);
+        break;
+      case 'match-create-links':
+        createMatchLinks(el);
+        break;
+      case 'match-copy-link': {
+        const c = candById(el.dataset.id);
+        if (c) copyText(linkFor('respond', c.token), '응답 링크를 복사했습니다. 카카오톡으로 보내 주세요.');
+        break;
+      }
+      case 'match-copy-kakao': {
+        const c = candById(el.dataset.id);
+        if (c && matchState.st) copyText(kakaoMatchText(c, matchState.st), '안내 문구+링크를 복사했습니다. 카카오톡에 그대로 붙여넣으세요.');
+        break;
+      }
+      case 'match-copy-summary': {
+        const c = candById(el.dataset.id);
+        if (c && matchState.st) copyText(parentSummaryText(c, matchState.st), '학부모 전달용 프로필 요약을 복사했습니다.');
+        break;
+      }
+      case 'match-copy-teacher-contact': {
+        const c = candById(el.dataset.id);
+        if (c && matchState.st) copyText(teacherContactText(c, matchState.st), '선생님께 보낼 학부모 연락처·일정 안내 문구를 복사했습니다.');
+        break;
+      }
+      case 'match-copy-parent-contact': {
+        const c = candById(el.dataset.id);
+        if (c && matchState.st) copyText(parentContactText(c, matchState.st), '학부모님께 보낼 선생님 연락처 안내 문구를 복사했습니다.');
+        break;
+      }
+      case 'match-copy-report': {
+        const c = candById(el.dataset.id);
+        if (c && matchState.st) copyText(reportLinkText(c, matchState.st), '선생님께 보낼 일정·정산 입력 링크 문구를 복사했습니다.');
+        break;
+      }
+      case 'match-schedule-save':
+        saveSchedule(el.dataset.id, el);
+        break;
+      case 'match-settle-done':
+        settleDone(el.dataset.id, el);
+        break;
+      case 'match-settle-undo':
+        settleUndo(el.dataset.id, el);
+        break;
+      case 'match-advance':
+        advanceStage(el);
+        break;
+      case 'match-select':
+        selectTeacher(el.dataset.id, el);
+        break;
+      case 'cal-prev': calShift(-1); break;
+      case 'cal-next': calShift(1); break;
+      case 'cal-today': {
+        const s = calState();
+        s.ym = ymToday(); s.day = ''; s.rows = [];
+        loadCalendar(true);
+        break;
+      }
+      case 'cal-refresh': {
+        const s = calState();
+        s.rows = [];
+        loadCalendar(true);
+        toastAdmin('일정을 새로 불러왔습니다.');
+        break;
+      }
+      case 'cal-view': {
+        const s = calState();
+        s.view = el.dataset.view === 'list' ? 'list' : 'month';
+        paintCalendar();
+        break;
+      }
+      case 'cal-day': {
+        const s = calState();
+        s.day = el.dataset.date || '';
+        paintCalendar();
+        break;
+      }
+      case 'cal-day-close': {
+        const s = calState();
+        s.day = '';
+        paintCalendar();
+        break;
+      }
+      case 'cal-open':
+        openLessonFromCalendar(el.dataset.id);
+        break;
+      case 'settings-save':
+        saveSettings(el);
+        break;
+      case 'settle-save':
+        saveSettle(el);
+        break;
+      case 'teacher-csv':
+        exportTeacherCsv(el.dataset.status, el);
+        break;
+      case 'teacher-profile-link':
+        copyProfileMessage(el.dataset.id, 'basic', el);
+        break;
+      case 'teacher-profile-copy':
+        copyProfileMessage(el.dataset.id, el.dataset.kind || 'basic', el);
+        break;
+      case 'teacher-profile-sms':
+        smsProfileMessage(el.dataset.id, el.dataset.kind || 'basic', el);
+        break;
+      case 'teacher-profile-unlock':
+        unlockProfileGate(el.dataset.id, el);
+        break;
+      case 'teacher-verify-copy':
+        copyVerifyRequest(el.dataset.id, el);
+        break;
+      case 'teacher-verify-sms':
+        smsVerifyRequest(el.dataset.id, el);
+        break;
+      case 'teacher-status-set':
+        setTeacherStatus(el.dataset.id, el);
+        break;
+      case 'copy': {
+        const text = el.dataset.copy || '';
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(() => toastAdmin('복사했습니다: ' + text), () => toastAdmin('복사가 차단되었습니다: ' + text));
+        } else {
+          toastAdmin(text);
+        }
+        break;
+      }
+      default: break;
+    }
+  });
+
+  /* 새 등록 선생님이 바로 보이도록: 창 포커스·탭 복귀 시 선생님 목록 자동 새로고침 */
+  let lastAutoRefresh = 0;
+  function autoRefreshTeachers() {
+    if (!session) return;
+    if (!document.getElementById('adm-panel')) return;
+    if (state.tab !== 'teachers') return;
+    if (state.teacher.loading) return;
+    const now = Date.now();
+    if (now - lastAutoRefresh < 15000) return;
+    lastAutoRefresh = now;
+    loadTeachers(true);
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') autoRefreshTeachers();
+  });
+  window.addEventListener('focus', autoRefreshTeachers);
+
+  return { page: page };
+})();
