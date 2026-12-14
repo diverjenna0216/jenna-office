@@ -122,7 +122,9 @@
     '가족·친구와 함께 신청할 때': 'When you apply together with family or a friend',
     '선생님 등록 수수료 50% → 40%': 'Teacher fee 50% → 40%',
     '12월 내 등록·인증 완료 시': 'For teachers who register and verify in December',
-    '이벤트 기간': 'December 1 – 31, 2026',
+    '이벤트 기간': 'Event period',
+    '평일 10:00 ~ 17:00': 'Weekdays 10:00 – 17:00',
+    '주말·공휴일 휴무': 'Closed weekends and holidays',
 
     /* ---- 인라인 신청 폼 ---- */
     '레슨을 요청해 주세요': 'Tell us about the lesson',
@@ -285,23 +287,57 @@
     '아쟁': 'Ajaeng', '판소리': 'Pansori', '장구': 'Janggu', '국악': 'Korean traditional', '음악이론': 'Music theory',
     '작곡': 'Composition', '미디': 'MIDI', '재즈': 'Jazz', '뮤지컬': 'Musical', '클래식악기': 'Classical instrument',
     '반주': 'Accompaniment', '오르간': 'Organ', '하모니카': 'Harmonica', '만돌린': 'Mandolin',
+    /* DB에 붙어서 들어오는 복합 표기 */
+    '실용음악피아노': 'Contemporary piano', '클래식피아노': 'Classical piano', '실용피아노': 'Contemporary piano',
+    '실용보컬': 'Contemporary vocal', '클래식기타': 'Classical guitar', '실용기타': 'Electric guitar',
+    '관현악과': 'Orchestral instruments', '관현악': 'Orchestral music', '피아노과': 'Piano',
+    '성악과': 'Vocal', '작곡과': 'Composition', '국악과': 'Korean traditional music',
+    '음악교육과': 'Music education', '음악교육': 'Music education', '기악과': 'Instrumental music',
+    '교회음악과': 'Church music', '뮤지컬과': 'Musical theatre',
   };
+
+  const INSTR_KEYS = Object.keys(INSTRUMENTS).sort((a, b) => b.length - a.length);
+
+  function term(k) {
+    if (!k) return '';
+    if (INSTRUMENTS[k]) return INSTRUMENTS[k];
+    if (k === '등') return 'etc.';
+    if (k === '외') return 'and others';
+    /* 긴 이름부터 앞에서 붙는지 본다 — '실용음악피아노' 같은 DB 복합 표기 대응 */
+    for (let i = 0; i < INSTR_KEYS.length; i += 1) {
+      const key = INSTR_KEYS[i];
+      if (key.length >= 2 && k.indexOf(key) === 0) {
+        const rest = k.slice(key.length);
+        const head = INSTRUMENTS[key];
+        const tail = term(rest);
+        return tail ? head + ' ' + tail.charAt(0).toLowerCase() + tail.slice(1) : head;
+      }
+    }
+    return k;
+  }
 
   function instrument(text) {
     if (lang !== 'en') return text;
-    return String(text == null ? '' : text).split(/(\s*·\s*|\s*,\s*)/).map((tok) => {
+    return String(text == null ? '' : text).split(/(\s*·\s*|\s*,\s*|\s*\/\s*|\s+-\s+)/).map((tok) => {
       const k = tok.trim();
-      if (!k || k === '·' || k === ',') return tok;
-      if (INSTRUMENTS[k]) return INSTRUMENTS[k];
-      if (k === '등') return 'etc.';
-      if (k === '외') return 'and others';
-      return tok;
+      if (!k || /^[·,\/-]$/.test(k)) return tok;
+      return term(k);
     }).join('');
   }
 
+  const AGES = {
+    '성인': 'Adult', '유아': 'Preschool', '미취학': 'Preschool',
+    '초등 저학년': 'Lower elementary', '초등 고학년': 'Upper elementary',
+    '초등': 'Elementary', '중등': 'Middle school', '중학교': 'Middle school',
+    '고등': 'High school', '고등학교': 'High school', '대학생': 'University',
+    '주부': 'Homemaker', '직장인': 'Office worker',
+  };
+
   function age(text) {
     if (lang !== 'en') return text;
-    let s = String(text == null ? '' : text);
+    let s = String(text == null ? '' : text).trim();
+    if (AGES[s]) return AGES[s];
+    if (AGES[s.replace(/\s*\(.*\)$/, '')]) return AGES[s.replace(/\s*\(.*\)$/, '')] + (s.match(/\(.*\)$/) ? ' ' + s.match(/\(.*\)$/)[0] : '');
     if (s === '성인') return 'Adult';
     s = s.replace(/초(\d)/g, (m, n) => 'Grade ' + n);
     s = s.replace(/중(\d)/g, (m, n) => 'Grade ' + (Number(n) + 6));

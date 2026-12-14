@@ -248,7 +248,7 @@
           '<div class="biz"><span>' + esc(T('상호')) + ' <b>' + esc(c.name) + '</b></span><span>' + esc(T('대표자')) + ' <b>' + esc(c.ceo) + '</b></span>' +
           '<span>' + esc(T('사업자등록번호')) + ' <b>' + esc(c.bizNo) + '</b></span><span>' + esc(T('카카오톡 아이디')) + ' <b>' + esc(c.kakaoId) + '</b></span>' +
           '<span>' + esc(T('이메일')) + ' <b>' + esc(c.email) + '</b></span></div>' +
-          '<div class="biz" style="margin-top:6px"><span>' + esc(T('상담시간')) + ' <b>' + esc(c.hours) + '</b> (' + esc(c.hoursNote) + ')</span></div>' +
+          '<div class="biz" style="margin-top:6px"><span>' + esc(T('상담시간')) + ' <b>' + esc(T(c.hours)) + '</b> (' + esc(T(c.hoursNote)) + ')</span></div>' +
           '<div class="footer-legal">© ' + new Date().getFullYear() + ' 레슨나라. <a class="footer-admin-link" href="#/admin">' + esc(T('관리자')) + '</a></div>' +
         '</div>' +
       '</div></footer>';
