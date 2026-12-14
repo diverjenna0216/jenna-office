@@ -1886,7 +1886,7 @@
      FORMS: 레슨신청 / 선생님 등록
      ========================================================= */
   function yearOptions(from, to, selected) {
-    let out = '<option value="">선택</option>';
+    let out = '<option value="">' + esc(T('선택')) + '</option>';
     for (let y = from; y >= to; y--) {
       out += '<option value="' + y + '"' + (selected && String(selected) === String(y) ? ' selected' : '') + '>' + y + '</option>';
     }
