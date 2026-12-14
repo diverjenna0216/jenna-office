@@ -59,7 +59,7 @@
     '{n}년째 전국 1:1 방문레슨': '{n} years of 1:1 home lessons',
     '가장 편안한 공간에서<br>음악을 배우는 일': 'Learning music<br>in the space you love',
     '레슨나라는 {n}년째 이어온 1:1 방문레슨 매칭 서비스로<br>학생과 선생님 모두의 일상을 더 특별하게 만듭니다.':
-      'Lessonnara has matched students with vetted teachers<br>for {n} years — lessons that come to your home.',
+      'Lessonnara has matched students with vetted teachers for {n} years — lessons that come to your home.',
     '레슨 신청하기': 'Request a lesson',
     '선생님 등록하기': 'Join as a teacher',
     '전담 매니저가 성향과 목표에 맞는 선생님을 직접 배정하고, 15분 무료 방문상담 후 만족하실 때 수업을 시작합니다.':
@@ -234,6 +234,7 @@
 
     /* ---- 프리뷰 안내 ---- */
     '디자인 프리뷰': 'Design preview',
+    '실제 접수·저장 없음': 'Nothing is submitted or saved',
     '이 화면은 디자인 시안입니다. 실제 접수·저장은 되지 않습니다.':
       'This is a design preview. Nothing is submitted or saved.',
     '미리보기 시안에서는 실제 접수가 되지 않습니다. 디자인 확인용 화면입니다.':
